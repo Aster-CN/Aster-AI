@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec.bak
+aster_soul.json
+aster_memory.json
+aster_cloud.db
+aster_cloud.db.bak
+agent.log
+training_data.jsonl
+aster_gguf/
+aster_lora/
+*.gguf
+.env
