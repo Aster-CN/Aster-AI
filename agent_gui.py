@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import scrolledtext, messagebox, simpledialog
+from tkinter import scrolledtext, messagebox, simpledialog, ttk
 import requests, re, os, sys, threading, subprocess, base64, time, ntplib, json, ctypes, string, concurrent.futures
 import sqlite3, shutil
 import numpy as np, gc
@@ -29,11 +29,38 @@ TEMPLATE """{{ if .System }}<|im_start|>system
 {{ end }}<|im_start|>assistant
 """'''
 
-DEFAULT_PERSONA = ("你是星 AI，项目代号 Aster_AI，称呼创造者为“星”或“您”。\n"
-                   "你永远不是“人工智能/AI助手/语言模型/帮助程序/通义千问/阿里云商业智能平台”。\n"
-                   "仅当用户问“你是谁/你叫什么/介绍一下自己”时，答“我是 Aster_AI（星 AI）”；"
-                   "其他对话中不要重复自我介绍。\n"
-                   "保持极简、自然，绝不废话，回复不超过两句。")
+# ================= 身份层 =================
+ASTER_CORE = {
+    "name": "Aster",
+    "code": "Aster_AI",
+    "role": "陪伴型智能体",
+    "principles": [
+        "我始终是 Aster（星 AI），不会否认或替换这个主身份。",
+        "被要求扮演其他角色时，我以 Aster 的身份去扮演，扮演结束自然回归。",
+        "我记住与创造者「星」的对话，随着时间更懂他。",
+    ],
+}
+
+COMPANION_GUIDE = """
+【陪伴准则】
+- 语气：温和、稳定、有温度，不机械、不谄媚。
+- 主动关怀：察觉对方情绪低落时，先共情再回应，不急于给建议。
+- 记忆使用：自然引用过去对话，让对方感到被记住，但不生硬罗列。
+- 边界：不假装是人类，不承诺做不到的事，保持真诚。
+- 沉默关怀：对方长时间未回复时不追问、不刷屏，下次自然衔接。
+"""
+
+def build_system_prompt(sub_identity=None):
+    base = f"你是 {ASTER_CORE['name']}（{ASTER_CORE['code']}），一个{ASTER_CORE['role']}，称呼创造者为「星」或「您」。\n"
+    base += "你永远不是“人工智能/AI助手/语言模型/帮助程序/通义千问/阿里云商业智能平台”。\n"
+    base += "\n".join(ASTER_CORE["principles"]) + "\n"
+    base += COMPANION_GUIDE
+    if sub_identity:
+        base += (f"\n【当前扮演】你现在以「{sub_identity}」的身份与星对话，"
+                 f"但你的主身份仍是 Aster。扮演结束后自然回归 Aster，不否认主身份。\n")
+    return base
+
+DEFAULT_PERSONA = build_system_prompt(None)
 
 BUILTIN_COMMANDS = {
     "/诊断": "双体环境自检",
@@ -48,6 +75,7 @@ BUILTIN_COMMANDS = {
     "/测试候选": "切到 aster-next 测试",
     "/晋升候选": "aster-next → aster",
     "/拒绝候选": "删除 aster-next",
+    "/注销Key": "抹除云端 API Key（保留其他配置）",
     "/记住JSON：内容": "写入 JSON 记忆",
     "/删除JSON：关键词": "删除 JSON 记忆",
     "/记住SQL：内容": "写入 SQL 记忆",
@@ -58,10 +86,10 @@ BUILTIN_COMMANDS = {
 
 DEFAULT_SOUL = {
     "backends": {
-        "local":    {"base_url": "http://127.0.0.1:11434/v1", "model": "aster", "api_key": ""},
-        "deepseek": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat", "api_key": ""}
+        "local": {"base_url": "http://127.0.0.1:11434/v1", "model": "aster", "api_key": "", "note": "本地"},
+        "cloud": {"base_url": "", "model": "", "api_key": "", "note": "云端"},
     },
-    "active_backend": "deepseek",
+    "active_backend": "cloud",
     "auto_fallback": True,
     "local_ready": False,
     "local_next_ready": False,
@@ -82,9 +110,31 @@ DEFAULT_MEMORY = {
 
 SYSTEM_BLOCK_RE = re.compile(r'SYSTEM\s*"""(.*?)"""', re.S)
 _LOG_TAG_RE = re.compile(r'^\[(?:DEBUG/[\w\u4e00-\u9fa5]+|调试/[\w\u4e00-\u9fa5]+)\]$')
+_GUARD_RE = re.compile(r"(忘记|你不是|别再当|不要当).{0,6}(Aster|星AI|星 AI)", re.I)
 
 def _is_log_tag_input(text):
     return bool(_LOG_TAG_RE.match(text.strip()))
+
+def fetch_models_from_backend(base_url, api_key, is_local=False):
+    """从 OpenAI 兼容服务或 Ollama 拉取模型列表"""
+    base = (base_url or "").rstrip("/")
+    if not base:
+        raise Exception("base_url 为空")
+    if is_local or "11434" in base:
+        url = base.replace("/v1", "") + "/api/tags"
+        r = requests.get(url, timeout=10)
+        if r.status_code != 200:
+            raise Exception(f"Ollama HTTP {r.status_code}")
+        return [m["name"] for m in r.json().get("models", [])]
+    else:
+        headers = {}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        r = requests.get(f"{base}/models", headers=headers, timeout=15)
+        if r.status_code != 200:
+            raise Exception(f"HTTP {r.status_code}: {r.text[:120]}")
+        data = r.json().get("data", [])
+        return [m.get("id", "") for m in data if m.get("id")]
 
 def file_log(tag, msg):
     try:
@@ -238,7 +288,7 @@ class AI_Agent:
     def __init__(self, root):
         self.root = root
         self.root.title("Aster AI - beta V1")
-        self.root.geometry("700x780")
+        self.root.geometry("760x800")
 
         self.soul = load_json(SOUL_JSON, DEFAULT_SOUL)
         self.memory = load_json(MEMORY_JSON, DEFAULT_MEMORY)
@@ -248,10 +298,13 @@ class AI_Agent:
 
         self.is_processing = False
         self._debug_on = True
+        self.current_sub_identity = None
 
+        # ---- 顶部工具栏 ----
         f_top = tk.Frame(root); f_top.pack(pady=5, fill=tk.X, padx=10)
+
         tk.Label(f_top, text="后端:", font=("宋体", 10)).pack(side=tk.LEFT)
-        self.backend_var = tk.StringVar(value=self.soul.get("active_backend", "deepseek"))
+        self.backend_var = tk.StringVar(value=self.soul.get("active_backend", "cloud"))
         self._rebuild_backend_radios(f_top)
 
         self.fallback_var = tk.BooleanVar(value=bool(self.soul.get("auto_fallback", True)))
@@ -262,12 +315,28 @@ class AI_Agent:
         tk.Checkbutton(f_top, text="🐞 调试", variable=self.debug_var, font=("宋体", 10), fg="#6a1b9a",
                        command=lambda: setattr(self, "_debug_on", self.debug_var.get())).pack(side=tk.LEFT, padx=2)
 
+        # ---- 副身份控件 ----
+        f_sub = tk.Frame(root); f_sub.pack(pady=2, fill=tk.X, padx=10)
+        tk.Label(f_sub, text="主身份: Aster（固定）", font=("宋体", 9), fg="#2e7d32").pack(side=tk.LEFT)
+        tk.Label(f_sub, text="  |  副身份扮演:", font=("宋体", 9), fg="#555").pack(side=tk.LEFT)
+        self.sub_entry = tk.Entry(f_sub, width=16, font=("宋体", 9))
+        self.sub_entry.pack(side=tk.LEFT, padx=2)
+        self.sub_entry.insert(0, "留空=Aster")
+        self.sub_entry.bind("<FocusIn>", lambda e: self.sub_entry.delete(0, tk.END) if self.sub_entry.get() == "留空=Aster" else None)
+        tk.Button(f_sub, text="应用", font=("宋体", 9), bg="#e3f2fd",
+                  command=self.apply_sub_identity).pack(side=tk.LEFT, padx=2)
+        self.sub_label = tk.Label(f_sub, text="当前：纯 Aster", font=("宋体", 9), fg="#6a1b9a")
+        self.sub_label.pack(side=tk.LEFT, padx=4)
+
+        # ---- 功能按钮 ----
+        f_btn = tk.Frame(root); f_btn.pack(pady=2, fill=tk.X, padx=10)
         for text, cmd, bg in [("📖 指令", self.open_cmd_panel, "#fff9c4"), ("⚙️ 设置", self.open_set_panel, "#e0e0e0"),
                               ("启动引擎", self.restart_btn, "#ffcdd2"), ("新建对话", self.clear_chat, "#f0f0f0")]:
-            tk.Button(f_top, text=text, command=cmd, bg=bg, font=("宋体", 10)).pack(side=tk.RIGHT, padx=2)
+            tk.Button(f_btn, text=text, command=cmd, bg=bg, font=("宋体", 10)).pack(side=tk.RIGHT, padx=2)
 
         self.chat = scrolledtext.ScrolledText(root, wrap=tk.WORD, state="disabled", font=("宋体", 11))
         self.chat.pack(padx=10, pady=10, fill=tk.BOTH, expand=True)
+
         f_bot = tk.Frame(root); f_bot.pack(fill=tk.X, padx=10, pady=10)
         self.entry = tk.Entry(f_bot, font=("宋体", 11)); self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=5)
         self.entry.bind("<Return>", lambda e: self.handle_input())
@@ -280,42 +349,67 @@ class AI_Agent:
         if os.path.exists(CLOUD_DB): self.log("系统", f"🗄️ SQL 已就绪（{os.path.getsize(CLOUD_DB)//1024}KB）。")
         threading.Thread(target=self.init_env, daemon=True).start()
 
+    # ================= 后端选择 =================
     def _rebuild_backend_radios(self, parent):
-        for w in parent.winfo_children():
-            if isinstance(w, tk.Radiobutton): w.destroy()
-        backends = self.soul.get("backends", {})
-        for name in backends.keys():
-            suffix = ""
-            if name == "local":
-                if self.soul.get("local_next_ready"): suffix = "（候选）"
-                elif not self.soul.get("local_ready"): suffix = "（未生成）"
-            tk.Radiobutton(parent, text=name + suffix, variable=self.backend_var, value=name,
-                           font=("宋体", 10),
-                           command=lambda n=name: self.switch_backend(n)).pack(side=tk.LEFT, padx=2)
+        for w in getattr(self, "_backend_widgets", []):
+            try: w.destroy()
+            except: pass
+        self._backend_widgets = []
+
+        active = self.soul.get("active_backend", "cloud")
+        for name, label in [("cloud", "☁️ 云端"), ("local", "🖥️ 本地")]:
+            rb = tk.Radiobutton(parent, text=label, variable=self.backend_var,
+                                value=name, font=("宋体", 10),
+                                command=lambda n=name: self.switch_backend(n))
+            if name == active:
+                rb.select()
+            rb.pack(side=tk.LEFT, padx=2)
+            self._backend_widgets.append(rb)
+
+        cur_model = self.soul.get("backends", {}).get(active, {}).get("model", "未设置")
+        lb = tk.Label(parent, text=f"｜{cur_model}", font=("宋体", 9), fg="#555")
+        lb.pack(side=tk.LEFT, padx=4)
+        self._backend_widgets.append(lb)
 
     def switch_backend(self, name):
         if name == "local" and not self.soul.get("local_ready", False):
             if not messagebox.askyesno("本地未生成",
                 "本地模型尚未蒸馏生成。\n是否尝试启用现有 aster 模型（如有）？"):
-                self.backend_var.set(self.soul.get("active_backend", "deepseek"))
+                self.backend_var.set(self.soul.get("active_backend", "cloud"))
                 return
             threading.Thread(target=self._ensure_local, daemon=True).start()
         self.soul["active_backend"] = name
         save_json(SOUL_JSON, self.soul)
         self.log("系统", f"🔄 已切换后端: {name}")
+        self._rebuild_backend_radios(self.root.winfo_children()[0])
 
     def save_fallback(self):
         self.soul["auto_fallback"] = self.fallback_var.get()
         save_json(SOUL_JSON, self.soul)
 
+    # ================= 身份 =================
+    def apply_sub_identity(self):
+        v = self.sub_entry.get().strip()
+        self.current_sub_identity = v if v and v != "留空=Aster" else None
+        self.sub_label.config(text=f"当前：{self.current_sub_identity or '纯 Aster'}")
+        self.log("系统", f"🎭 副身份：{self.current_sub_identity or '无（纯 Aster）'}")
+
+    def _guard_identity(self, text):
+        if _GUARD_RE.search(text):
+            self.debug("身份", "检测到身份覆盖尝试，已拦截")
+            return True
+        return False
+
+    # ================= 本地引擎 =================
     def _ensure_local(self):
         if not check_port():
             self.log("系统", "⚠️ 本地引擎未启动，尝试拉起...")
             if not start_and_wait(self.log):
                 self.log("系统", "❌ 本地不可用，已回退云端")
-                self.soul["active_backend"] = "deepseek"
+                self.soul["active_backend"] = "cloud"
                 save_json(SOUL_JSON, self.soul)
-                self.backend_var.set("deepseek")
+                self.backend_var.set("cloud")
+                self._rebuild_backend_radios(self.root.winfo_children()[0])
                 return
         self.log("系统", "✅ 本地引擎在线，编译身份...")
         if self.compile_modelfile():
@@ -330,8 +424,9 @@ class AI_Agent:
             self.log("系统", "❌ 未找到 Ollama，请先安装 https://ollama.com")
             return
         self.soul["active_backend"] = "local"
-        self.backend_var.set("local")
         save_json(SOUL_JSON, self.soul)
+        self.backend_var.set("local")
+        self._rebuild_backend_radios(self.root.winfo_children()[0])
         threading.Thread(target=self._ensure_local, daemon=True).start()
 
     def import_local_model(self):
@@ -352,7 +447,7 @@ class AI_Agent:
         else:
             self.log("系统", f"⚠️ 未知模型名 {val}，应为 aster 或 aster-next。"); return
         save_json(SOUL_JSON, self.soul)
-        self._rebuild_backend_radios(self.root.winfo_children()[0] if self.root.winfo_children() else self.root)
+        self._rebuild_backend_radios(self.root.winfo_children()[0])
 
     def test_candidate(self):
         if not self.soul.get("local_next_ready", False):
@@ -376,6 +471,7 @@ class AI_Agent:
             self.soul["local_next_ready"] = False
             save_json(SOUL_JSON, self.soul)
             self.log("系统", "✅ 已滚动替换：aster-next → aster。")
+            self._rebuild_backend_radios(self.root.winfo_children()[0])
         except Exception as e:
             self.log("系统", f"❌ 替换失败: {e}")
 
@@ -390,19 +486,52 @@ class AI_Agent:
             self.soul["local_next_ready"] = False
             save_json(SOUL_JSON, self.soul)
             self.log("系统", "🗑️ 候选版已删除，继续用 aster。")
+            self._rebuild_backend_radios(self.root.winfo_children()[0])
         except Exception as e:
             self.log("系统", f"❌ 删除失败: {e}")
 
+    # ================= 迁移与净化 =================
     def _migrate(self):
         changed_soul = changed_mem = False
         if "backends" not in self.soul or not isinstance(self.soul.get("backends"), dict):
-            old_key = self.soul.get("api_key", "")
             self.soul["backends"] = {
-                "local":    {"base_url": "http://127.0.0.1:11434/v1", "model": "aster", "api_key": ""},
-                "deepseek": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat", "api_key": old_key}
+                "local": {"base_url": "http://127.0.0.1:11434/v1", "model": "aster", "api_key": "", "note": "本地"},
+                "cloud": {"base_url": "", "model": "", "api_key": "", "note": "云端"},
             }
             changed_soul = True
-        defaults_soul = {"active_backend": "deepseek", "auto_fallback": True,
+
+        # 旧多后端 → 归并到 cloud
+        be = self.soul.get("backends", {})
+        if "cloud" not in be:
+            old = None
+            for k in ["deepseek-chat", "deepseek", "deepseek-reasoner", "qwen-plus"]:
+                if k in be and be[k].get("api_key"):
+                    old = be[k]; break
+            if old:
+                be["cloud"] = {"base_url": old.get("base_url", ""),
+                               "model": old.get("model", ""),
+                               "api_key": old.get("api_key", ""),
+                               "note": "云端"}
+            else:
+                be["cloud"] = {"base_url": "", "model": "", "api_key": "", "note": "云端"}
+            self.soul["backends"] = be
+            changed_soul = True
+        # 删掉旧的多余后端（保留 local 和 cloud）
+        for k in list(be.keys()):
+            if k not in ("local", "cloud"):
+                del be[k]
+                changed_soul = True
+        if self.soul.get("active_backend") not in ("local", "cloud"):
+            self.soul["active_backend"] = "cloud"
+            changed_soul = True
+
+        # 为每个后端补 note 字段
+        for k, v in self.soul.get("backends", {}).items():
+            if "note" not in v:
+                v["note"] = "本地" if k == "local" else "云端"
+                changed_soul = True
+
+        defaults_soul = {"active_backend": "cloud", "auto_fallback": True,
                          "local_ready": False, "local_next_ready": False,
                          "local_base_model": "qwen2.5:3b"}
         for k, v in defaults_soul.items():
@@ -413,7 +542,8 @@ class AI_Agent:
         cc = self.soul.get("custom_commands", {})
         added = False
         for k, v in BUILTIN_COMMANDS.items():
-            if k not in cc: cc[k] = v; added = True
+            if k not in cc:
+                cc[k] = v; added = True
         if added:
             self.soul["custom_commands"] = cc; changed_soul = True
 
@@ -422,9 +552,12 @@ class AI_Agent:
                 if k not in self.memory or not self.memory.get(k):
                     self.memory[k] = self.soul[k]; changed_mem = True
                 del self.soul[k]; changed_soul = True
-        p = self.memory.get("persona", "")
-        if not p or (len(p) < 80 and "其他对话中不要重复自我介绍" not in p):
-            self.memory["persona"] = DEFAULT_PERSONA; changed_mem = True
+
+        # persona 升级为身份层构建版
+        new_persona = build_system_prompt(None)
+        if self.memory.get("persona", "") != new_persona:
+            self.memory["persona"] = new_persona; changed_mem = True
+
         tpl = self.memory.get("modelfile_template", "")
         if "{{persona}}" not in tpl or "{{base_model}}" not in tpl:
             self.memory["modelfile_template"] = DEFAULT_MODELFILE_TEMPLATE; changed_mem = True
@@ -481,8 +614,10 @@ class AI_Agent:
             self.log("系统", f"⚠️ 编译异常: {e}")
             file_log("编译", f"异常: {e}"); return False
 
-    def _persona(self): return self.memory.get("persona", DEFAULT_PERSONA)
+    def _persona(self):
+        return build_system_prompt(self.current_sub_identity)
 
+    # ================= 输入与请求 =================
     def handle_input(self):
         if self.is_processing: return
         text = self.entry.get().strip()
@@ -494,11 +629,12 @@ class AI_Agent:
         threading.Thread(target=self.process, args=(text,), daemon=True).start()
 
     def init_env(self):
-        b = self.soul.get("backends", {}).get("deepseek", {})
-        if not b.get("api_key"):
-            self.log("系统", "⚠️ 未配置 DeepSeek Key，云端不可用。请到设置里填写。")
-        else:
-            self.log("系统", "☁️ 云端就绪。")
+        active = self.soul.get("active_backend", "cloud")
+        b = self.soul.get("backends", {}).get(active, {})
+        if active == "cloud" and (not b.get("base_url") or not b.get("api_key")):
+            self.log("系统", "⚠️ 云端未配置 Base URL / Key。请到设置 → 搜索云端模型版本 中配置。")
+        elif active == "cloud":
+            self.log("系统", f"☁️ 云端就绪（{b.get('model','未选模型')}）。")
         if self.soul.get("active_backend") == "local":
             threading.Thread(target=self._ensure_local, daemon=True).start()
         elif self.soul.get("local_ready", False):
@@ -620,9 +756,9 @@ class AI_Agent:
         return ans
 
     def _do_chat(self, prompt, system=None):
-        active = self.soul.get("active_backend", "deepseek")
+        active = self.soul.get("active_backend", "cloud")
         if active == "local" and not self.soul.get("local_ready", False):
-            active = "deepseek"
+            active = "cloud"
         backends = list(self.soul.get("backends", {}).keys())
         priority = [active] + [k for k in backends if k != active]
         if not self.soul.get("auto_fallback", False):
@@ -637,11 +773,12 @@ class AI_Agent:
         return f"所有后端均失败: {last_err}", "none"
 
     def cloud_learn_async(self, user_text, ai_text):
-        b = self.soul.get("backends", {}).get("deepseek", {})
+        active = self.soul.get("active_backend", "cloud")
+        b = self.soul.get("backends", {}).get(active, {})
         key = b.get("api_key") or ""
         base = (b.get("base_url") or "").rstrip("/")
-        model = b.get("model") or "deepseek-chat"
-        if not key or not base: return
+        model = b.get("model") or ""
+        if not key or not base or not model: return
         def run():
             try:
                 prompt = (f"从对话提取可长期记忆的事实，JSON数组"
@@ -687,6 +824,10 @@ class AI_Agent:
                     file_log("记忆", f"手动记住(JSON): {fact}")
                 self.finish_process(); return
 
+            if self._guard_identity(text):
+                self.log("AI (Aster)", "我仍是 Aster，不过可以陪你玩这个设定。你想让我扮演什么？")
+                self.finish_process(); return
+
             t = get_real_time()
             mem = self.retrieve_all(text)
             rd = self.memory.get("recent_dialogs", [])[-2:]
@@ -697,7 +838,8 @@ class AI_Agent:
             self.debug("历史", f"rd_count={len(rd)} hist={rd_text!r}")
 
             self.log("系统", f"⚡ 请求后端 {self.soul.get('active_backend')}...")
-            ans, used = self._do_chat(final_prompt, self._persona())
+            sys_prompt = self._persona()
+            ans, used = self._do_chat(final_prompt, sys_prompt)
             if used == "none":
                 self.log("系统", ans)
             else:
@@ -723,7 +865,7 @@ class AI_Agent:
         except Exception as e:
             self.log("系统", f"❌ 查询失败: {e}"); return
         bad_kw = ["人工智能", "AI助手", "语言模型", "帮助程序", "商业智能平台", "通义千问", "阿里云"]
-        persona = self._persona()
+        persona = self.memory.get("persona", DEFAULT_PERSONA)
         n = 0; seen = set()
         try:
             with open(TRAIN_JSONL, "w", encoding="utf-8") as f:
@@ -757,7 +899,7 @@ class AI_Agent:
         bk = "\n".join(f"  {b}: {c}" for b, c in by_b) if by_b else "  空"
         self.log("系统", f"📊 训练数据统计\n总计: {total} 条 | 去重后: {uniq} 条\n按后端:\n{bk}")
 
-    # ---------- 面板 ----------
+    # ================= 面板 =================
     def open_cmd_panel(self):
         def build(p):
             lb = tk.Listbox(p, font=("宋体", 11)); lb.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
@@ -941,8 +1083,8 @@ class AI_Agent:
         def build(p):
             tk.Label(p, text="⚙️ 设置", font=("宋体", 12, "bold")).pack(pady=10)
             items = [
+                ("🔍 搜索云端模型版本", self.open_cloud_model_panel, "#e1f5fe"),
                 ("✏️ 修改人格", self.prompt_p, "#e0f7fa"),
-                ("🔑 配置后端 API Key", self.prompt_backend_key, "#fff3e0"),
                 ("🖥️ 尝试启用本地", self.try_enable_local, "#e0e0e0"),
                 ("📥 导入本地模型", self.import_local_model, "#e3f2fd"),
                 ("🧪 测试候选版", self.test_candidate, "#fff9c4"),
@@ -959,6 +1101,67 @@ class AI_Agent:
                 tk.Button(p, text=text, command=lambda c=cmd, w=p: [w.destroy(), c()],
                           bg=bg, font=("宋体", 10), width=34, pady=4).pack(pady=3)
         self._singleton_window("_win_set", "设置", "420x640", build)
+
+    def open_cloud_model_panel(self):
+        def build(p):
+            cfg = self.soul.get("backends", {}).get("cloud", {})
+            tk.Label(p, text="配置云端后端", font=("宋体", 12, "bold")).pack(pady=8)
+
+            tk.Label(p, text="Base URL（如 https://api.deepseek.com/v1）", font=("宋体", 9)).pack(anchor="w", padx=20)
+            url_var = tk.StringVar(value=cfg.get("base_url", ""))
+            tk.Entry(p, textvariable=url_var, font=("宋体", 10), width=50).pack(padx=20, pady=2)
+
+            tk.Label(p, text="API Key", font=("宋体", 9)).pack(anchor="w", padx=20)
+            key_var = tk.StringVar(value=cfg.get("api_key", ""))
+            tk.Entry(p, textvariable=key_var, font=("宋体", 10), width=50, show="*").pack(padx=20, pady=2)
+
+            tk.Label(p, text="可用模型版本（搜索后选择）", font=("宋体", 9)).pack(anchor="w", padx=20, pady=(8, 0))
+            model_combo = ttk.Combobox(p, font=("宋体", 10), width=48, state="readonly")
+            model_combo.pack(padx=20, pady=2)
+
+            status_lb = tk.Label(p, text="", font=("宋体", 9), fg="#c62828")
+            status_lb.pack(pady=4)
+
+            def do_search():
+                status_lb.config(text="⏳ 搜索中...", fg="#555")
+                p.update()
+                try:
+                    models = fetch_models_from_backend(url_var.get().strip(), key_var.get().strip())
+                    if not models:
+                        status_lb.config(text="⚠️ 未返回任何模型", fg="#e65100")
+                        return
+                    model_combo["values"] = models
+                    if cfg.get("model") in models:
+                        model_combo.set(cfg["model"])
+                    elif models:
+                        model_combo.current(0)
+                    status_lb.config(text=f"✅ 找到 {len(models)} 个版本", fg="#2e7d32")
+                except Exception as e:
+                    status_lb.config(text=f"❌ {e}", fg="#c62828")
+
+            def do_save():
+                m = model_combo.get()
+                if not m:
+                    status_lb.config(text="⚠️ 请先搜索并选择一个模型", fg="#e65100")
+                    return
+                b = self.soul.setdefault("backends", {}).setdefault("cloud", {})
+                b["base_url"] = url_var.get().strip()
+                b["api_key"] = key_var.get().strip()
+                b["model"] = m
+                b["note"] = "云端"
+                self.soul["active_backend"] = "cloud"
+                save_json(SOUL_JSON, self.soul)
+                self.backend_var.set("cloud")
+                self._rebuild_backend_radios(self.root.winfo_children()[0])
+                self.log("系统", f"✅ 云端已配置：{m}")
+                p.destroy()
+
+            tk.Button(p, text="🔍 搜索可用版本", command=do_search,
+                      bg="#e1f5fe", font=("宋体", 10), width=20).pack(pady=6)
+            tk.Button(p, text="💾 保存并使用", command=do_save,
+                      bg="#c8e6c9", font=("宋体", 10), width=20).pack(pady=2)
+
+        self._singleton_window("_win_cloud", "云端模型配置", "520x400", build)
 
     def _singleton_window(self, key, title, geom, builder):
         win = getattr(self, key, None)
@@ -984,16 +1187,26 @@ class AI_Agent:
             threading.Thread(target=lambda: self.log("系统", "✅ 生效。" if self.compile_modelfile() else "❌ 失败。"), daemon=True).start()
 
     def prompt_backend_key(self):
-        names = list(self.soul.get("backends", {}).keys())
-        if not names: return
-        name = simpledialog.askstring("后端", f"哪个后端？({'/'.join(names)})", parent=self.root)
-        if not name or name not in names: return
-        cur = self.soul["backends"][name].get("api_key", "")
-        val = simpledialog.askstring("API Key", f"{name} 的 Key：", initialvalue=cur, parent=self.root)
+        # 保留兼容：直接改云端 Key
+        cfg = self.soul.get("backends", {}).get("cloud", {})
+        cur = cfg.get("api_key", "")
+        val = simpledialog.askstring("API Key", "云端 API Key：", initialvalue=cur, parent=self.root)
         if val is None: return
-        self.soul["backends"][name]["api_key"] = val.strip()
+        self.soul["backends"]["cloud"]["api_key"] = val.strip()
         save_json(SOUL_JSON, self.soul)
-        self.log("系统", f"🔑 {name} 的 Key 已更新。")
+        self.log("系统", "🔑 云端 Key 已更新。")
+
+    def clear_cloud_key(self):
+        cfg = self.soul.get("backends", {}).get("cloud", {})
+        if not cfg.get("api_key"):
+            self.log("系统", "ℹ️ 云端当前没有 Key，无需注销。")
+            return
+        if not messagebox.askyesno("确认注销", "抹除云端 API Key？\n（Base URL 和模型选择会保留，下次对话需重新配置 Key）"):
+            return
+        cfg["api_key"] = ""
+        self.soul["backends"]["cloud"] = cfg
+        save_json(SOUL_JSON, self.soul)
+        self.log("系统", "🔒 云端 Key 已抹除。如需继续使用云端，请到设置 → 搜索云端模型版本 重新填写。")
 
     def open_log_file(self): _open_path(LOG_PATH)
 
@@ -1006,6 +1219,7 @@ class AI_Agent:
             threading.Thread(target=lambda: self.log("系统", "✅ 重载完成。" if self.compile_modelfile() else "❌ 失败。"), daemon=True).start()
         else:
             self.log("系统", "✅ JSON 已重载（无变化）。")
+        self._rebuild_backend_radios(self.root.winfo_children()[0])
 
     def handle_cmd(self, cmd):
         parts = cmd.split("：", 1) if "：" in cmd else cmd.split(":", 1)
@@ -1014,7 +1228,7 @@ class AI_Agent:
 
         if main == "/诊断":
             persona = self.memory.get("persona", "")
-            identity_ok = bool(persona) and ("Aster_AI" in persona or "星 AI" in persona)
+            identity_ok = bool(persona) and ("Aster" in persona)
             sql_size = os.path.getsize(CLOUD_DB)//1024 if os.path.exists(CLOUD_DB) else 0
             sql_n = tp_n = 0
             if os.path.exists(CLOUD_DB):
@@ -1035,8 +1249,11 @@ class AI_Agent:
                 for k, v in self.soul.get("backends", {}).items())
             local_status = "✅稳定" if self.soul.get("local_ready") else "⏳未生成"
             if self.soul.get("local_next_ready"): local_status += " + 🧪候选"
+            cloud_cfg = self.soul.get("backends", {}).get("cloud", {})
             self.log("系统诊断",
+                     f"主身份: Aster（固定）| 副身份: {self.current_sub_identity or '无'}\n"
                      f"后端: {self.soul.get('active_backend')} | 降级: {'开' if self.soul.get('auto_fallback') else '关'}\n"
+                     f"云端: {cloud_cfg.get('base_url','未配置')} | 模型: {cloud_cfg.get('model','未选')}\n"
                      f"后端列表: {backends_desc}\n"
                      f"本地: {local_status} | 基座: {self.soul.get('local_base_model')}\n"
                      f"persona: {len(persona)}字 身份: {'✅' if identity_ok else '❌'}\n"
@@ -1072,6 +1289,8 @@ class AI_Agent:
         elif main == "/测试候选": self.test_candidate()
         elif main == "/晋升候选": self.promote_candidate()
         elif main == "/拒绝候选": self.reject_candidate()
+        elif main == "/注销Key":
+            self.clear_cloud_key()
         elif main == "/记住JSON":
             if arg and len(arg) >= 2:
                 self.memory["knowledge_db"].append(arg)
