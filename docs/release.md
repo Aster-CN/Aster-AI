@@ -29,9 +29,10 @@ remote 里一旦写进去，`.git/config` 就长期存着明文凭据。
 ## 三、发布流程
 
 ```bash
-# 1. 自检
+# 1. 自检（含敏感数据扫描：工作区 + 历史）
 python -m unittest discover -s tests -v
 python tests/smoke_gui.py
+python tools/check_secrets.py --history
 
 # 2. 更新 CHANGELOG（版本号 + 日期 + 变更小节），确认 README 里的版本号一致
 
@@ -49,10 +50,33 @@ git push origin v1.0.4-beta
 
 发布前检查：
 
+- [ ] `python tools/check_secrets.py --history` 退出码为 0
 - [ ] `git status` 干净，没有 `aster_soul.json` / `aster_cloud.db` / `agent.log` 被跟踪
 - [ ] `git log -p` 里没有令牌、密钥、`.env`
 - [ ] 标签指向的提交与 `main` 一致
 - [ ] 两端的 `main` 和标签最终指向同一个提交
+
+### 发布前扫描器
+
+`tools/check_secrets.py` 会查三类东西：
+
+| 范围 | 查什么 |
+|---|---|
+| 工作区 | 凭据形态（GitHub/OpenAI/AWS/Slack 令牌、私钥块、URL 内嵌账密、Basic 认证头）+ 敏感文件名（`aster_soul.json`、`*.pem`、`.env`…） |
+| git 历史 | 所有提交里新增过的凭据行（`--history`） |
+| 索引 | 已被 `git ls-files` 跟踪的敏感文件 |
+
+- 命中只显示掩码（前 4 位 + 后 2 位），不会把密钥再打印一遍；
+- 文档里的示例写法（`<token>`、`${TOKEN}`、`your_xxx`、`****`）不会误报；
+- 退出码 1 可以直接当 pre-push 钩子用：
+
+```bash
+# .git/hooks/pre-push（自己本地加，不进仓库）
+#!/bin/sh
+python tools/check_secrets.py --history || exit 1
+```
+
+**扫描命中怎么办**：还没提交 → 删掉再提交；已经提交但没推送 → 改提交；已经推送 → 按第六节处理（先撤销凭据，再清历史）。
 
 ## 四、凭据生命周期：输入 → 使用 → 销毁（一次性）
 
@@ -88,6 +112,13 @@ unset GIT_TOKEN
 不要写进：`git config`、remote URL、脚本文件、`.env`、CI 配置、Issue/PR/聊天记录。
 
 ### 3. 销毁（立刻做，不等到过期）
+
+销毁动作由**凭据所有者**在平台后台执行；执行发布的一方负责四件事：
+
+1. 只在内存里用一次，命令结束立即清除环境变量；
+2. 给出精确的撤销路径（下表），不模糊；
+3. 撤销后**验证旧凭据已失效**（再请求一次应当 401/403，而不是还能用）；
+4. 检查本机无残留。
 
 | 平台 | 撤销路径 |
 |---|---|
