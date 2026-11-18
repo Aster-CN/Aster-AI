@@ -5,8 +5,8 @@
 ## 一、三条原则
 
 1. **账号密码不用于自动化**。密码只用于网页登录；命令行推送用令牌或部署公钥。
-2. **一次一用，最小权限**：给发布用的令牌只授权发布需要的仓库和权限，有效期设最短（7 天足够）。
-3. **用完即撤**：发布完成后撤销令牌，下一版再生成新的。令牌是可抛弃的，密码不是。
+2. **一次性凭据**：发布前临时输入，用一次立刻撤销，下次发布重新输入。有效期设 7 天只是兜底。
+3. **不放仓库**：令牌不进代码、不进 remote URL、不进 `.git/config`、不进 Issue/PR/聊天记录。
 
 ## 二、两端用什么凭据
 
@@ -54,25 +54,68 @@ git push origin v1.0.4-beta
 - [ ] 标签指向的提交与 `main` 一致
 - [ ] 两端的 `main` 和标签最终指向同一个提交
 
-## 四、命令行里怎么用令牌（不落盘）
+## 四、凭据生命周期：输入 → 使用 → 销毁（一次性）
 
-**临时环境变量 + 一次性 URL**（不写 config、不进历史）：
+**原则：敏感凭据只用一次，用完立刻撤销；下次发布重新输入。** 有效期设 7 天只是兜底，不是要留 7 天。
+
+```
+输入（临时提供）
+   ↓
+使用（一条命令 / 一次 API 调用，凭据只在进程内存里）
+   ↓
+销毁（立刻撤销，并清理系统凭据管理器里的历史条目）
+   ↓
+确认（撤销后验证已失效、本地无残留）
+   ↓
+下次需要 → 重新输入
+```
+
+### 1. 输入
+
+- 只在**当次发布**时提供，不提前给、不长期保存。
+- 令牌权限压到最小：单仓库 + 只读/读写必要的字段（见第二节）。
+- 不接受账号密码；密码只用于网页登录。
+
+### 2. 使用（不落盘）
 
 ```bash
-# 在当次 shell 里，用完即关；不要把令牌写进脚本文件
+# 只在当次 shell 里存在，命令结束即 unset
 export GIT_TOKEN='<一次性令牌>'
 git push "https://<用户名>:${GIT_TOKEN}@gitee.com/<owner>/<repo>.git" main
 unset GIT_TOKEN
 ```
 
-推送后确认没有残留：
+不要写进：`git config`、remote URL、脚本文件、`.env`、CI 配置、Issue/PR/聊天记录。
 
-```bash
-git config --list --show-origin | grep -i credential   # 不应出现令牌
-cat .git/config                                        # remote URL 里不应有 @
+### 3. 销毁（立刻做，不等到过期）
+
+| 平台 | 撤销路径 |
+|---|---|
+| Gitee 私人令牌 | 设置 → 私人令牌 → 找到该条 → 删除 |
+| Gitee 部署公钥 | 仓库 → 管理 → 部署公钥 → 删除 |
+| GitHub Fine-grained PAT | Settings → Developer settings → Personal access tokens → 找到该条 → Delete |
+| GitHub Deploy key | 仓库 → Settings → Deploy keys → Remove |
+
+撤销后清掉本机可能残留的历史条目（Windows）：
+
+```powershell
+cmdkey /list | findstr /i "gitee github"     # 有就删
+cmdkey /delete:git:https://gitee.com
+cmdkey /delete:git:https://github.com
 ```
 
-Windows 上如果 Git 用了系统凭据管理器（`credential.helper=manager`），历史条目会长期存在，撤销令牌后记得一并清理：`cmdkey /delete:git:https://gitee.com`。
+### 4. 确认（每次发布后做，30 秒）
+
+- [ ] 平台上该令牌/公钥已不存在（列表里看不到）
+- [ ] 用旧令牌再推一次应当被拒（401/403），而不是成功
+- [ ] `git config --list --show-origin | grep -i credential` 无令牌
+- [ ] `.git/config` 的 remote URL 里没有 `@`
+- [ ] 无 `_netrc` / `.git-credentials` / 临时 askpass 脚本残留
+- [ ] 工作区没有 `*.token` / `*.pem` / `.env`
+
+### 5. 下次发布
+
+重新申请、重新输入。历史上不保留任何可复用的凭据。
 
 ## 五、两端同步策略
 
