@@ -1162,7 +1162,7 @@ class AI_Agent:
         tools = tk.Frame(header, bg=UI_CARD)
         tools.pack(fill=tk.X, padx=14, pady=(0, 10))
         for text, cmd in (("📖 指令", self.open_cmd_panel), ("⚙ 设置", self.open_set_panel),
-                          ("🧩 MOD", self.open_mod_panel), ("↻ 引擎", self.restart_btn),
+                          ("🧩 MOD", self.open_mod_panel), ("引擎", self.restart_btn),
                           ("✚ 新对话", self.clear_chat)):
             self._flat_button(tools, text, cmd).pack(side=tk.LEFT, padx=(0, 6))
         self._toggle(tools, "🐞 调试", self.debug_var, self._on_toggle_debug).pack(side=tk.RIGHT, padx=(6, 0))
