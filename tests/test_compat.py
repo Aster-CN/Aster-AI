@@ -92,17 +92,20 @@ class TestLegacySingleFile(CompatCase):
         self.assertIn("web_search_mod", found)
         self.assertTrue(found["web_search_mod"]["legacy"])
 
-    def test_bootstrap_adopts_legacy_once(self):
+    def test_bootstrap_seeds_existing_and_adopts_new(self):
+        # 首次启用：把已有插件记为「已见过」，不改变你原来的启停状态
         write_legacy(self.mods_dir, "web_search_mod")
         m = self.manager()
-        adopted = m.bootstrap()
-        self.assertEqual(adopted, ["web_search_mod"])
-        self.assertTrue(m.is_enabled("web_search_mod"))
+        self.assertEqual(m.bootstrap(), [])
+        self.assertFalse(m.is_enabled("web_search_mod"))
+        self.assertTrue(os.path.exists(os.path.join(self.mods_dir, ".legacy_seen.json")))
+        # 之后新丢进来的：自动接管
+        write_legacy(self.mods_dir, "web_bridge")
+        self.assertEqual(m.bootstrap(), ["web_bridge"])
+        self.assertTrue(m.is_enabled("web_bridge"))
         with open(self.soul_path, "r", encoding="utf-8") as f:
             saved = json.load(f)
-        self.assertIn("web_search_mod", saved["mods"]["enabled"])
-        # 第二次不再重复写入
-        self.assertEqual(m.bootstrap(), [])
+        self.assertIn("web_bridge", saved["mods"]["enabled"])
 
     def test_new_legacy_dropped_later_adopted_once(self):
         m = self.manager()
@@ -128,7 +131,7 @@ class TestLegacySingleFile(CompatCase):
     def test_early_reply_takes_over(self):
         write_legacy(self.mods_dir, "web_search_mod")
         m = self.manager()
-        m.bootstrap()
+        m.set_enabled("web_search_mod", True)
         m.reload_all()
         hit = m.try_early_reply("今天天气如何")
         self.assertIsNotNone(hit)
@@ -139,7 +142,7 @@ class TestLegacySingleFile(CompatCase):
     def test_disabled_legacy_not_called(self):
         write_legacy(self.mods_dir, "web_search_mod")
         m = self.manager()
-        m.bootstrap()
+        m.set_enabled("web_search_mod", True)
         m.reload_all()
         m.disable("web_search_mod")
         self.assertIsNone(m.try_early_reply("今天天气如何"))

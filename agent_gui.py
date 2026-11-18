@@ -883,16 +883,32 @@ class ModManager:
         self.set_enabled(mid, False)
         self.unload(mid)
 
+    def _legacy_marker(self):
+        """见过的单文件插件记在 mods/.legacy_seen.json（跟着 mods 目录走，soul 被重置也不会丢）。"""
+        return os.path.join(self.dir, ".legacy_seen.json")
+
+    def _seen_ids(self):
+        seen = set()
+        try:
+            with open(self._legacy_marker(), "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                seen |= {str(x) for x in data}
+        except Exception:
+            pass
+        return seen | set(self._mods_cfg().get("legacy_seen") or [])
+
     def bootstrap(self):
         """单文件插件（mods/*.py）自动接管：
 
-        - 第一次见到就纳入启用列表（丢进 mods/ 就生效，符合旧直觉）；
-        - 记进 legacy_seen，之后你手动停用的不会自动再开；
-        - 目录型 MOD 不在此列，仍需显式启用。
+        - 第一次启用时把现有插件记为「已见过」，保留你原来的启停状态；
+        - 之后新丢进 mods/ 的插件自动接管一次（丢进去就生效）；
+        - 你手动停用过的不会再自动打开。
         """
         cfg = self._mods_cfg()
-        seen = set(cfg.get("legacy_seen") or [])
-        found = [mid for mid, man in self.scan().items() if man.get("legacy")]
+        found = {mid: man for mid, man in self.scan().items() if man.get("legacy")}
+        first_time = not os.path.exists(self._legacy_marker())
+        seen = set(found) if first_time else self._seen_ids()
         new = [mid for mid in found if mid not in seen]
         if new:
             ids = list(cfg["enabled"])
@@ -901,8 +917,15 @@ class ModManager:
                     ids.append(mid)
             cfg["enabled"] = ids
             self._log("MOD", f"🧩 已接管 {len(new)} 个旧接口插件：{', '.join(new)}")
-        cfg["legacy_seen"] = sorted(set(seen) | set(found))
+        merged = sorted(seen | set(found))
+        cfg["legacy_seen"] = merged
         cfg["legacy_adopted"] = True
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+            with open(self._legacy_marker(), "w", encoding="utf-8") as f:
+                json.dump(merged, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            self._log("MOD", f"⚠️ 无法写入 .legacy_seen.json：{e}")
         save_json(self.soul_path, self.soul)
         return new
 
