@@ -1129,6 +1129,7 @@ class AI_Agent:
             self.mod_log("MOD", "🧩 未启用任何 MOD（设置 → MOD 管理）")
         else:
             self.mods.run_hook("on_start")
+        self._update_status()
 
         threading.Thread(target=self.init_env, daemon=True).start()
 
@@ -1486,10 +1487,12 @@ class AI_Agent:
         save_json(SOUL_JSON, self.soul)
         self.log("系统", f"🔄 已切换后端: {name}")
         self._rebuild_backend_radios(self._backend_box)
+        self._update_status()
 
     def save_fallback(self):
         self.soul["auto_fallback"] = self.fallback_var.get()
         save_json(SOUL_JSON, self.soul)
+        self._update_status()
 
     # ================= 身份 =================
     def apply_sub_identity(self):
