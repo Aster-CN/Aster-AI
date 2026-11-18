@@ -104,6 +104,16 @@ class TestLegacySingleFile(CompatCase):
         # 第二次不再重复写入
         self.assertEqual(m.bootstrap(), [])
 
+    def test_new_legacy_dropped_later_adopted_once(self):
+        m = self.manager()
+        self.assertEqual(m.bootstrap(), [])          # 空目录
+        write_legacy(self.mods_dir, "web_bridge")    # 之后丢进来一个
+        self.assertEqual(m.bootstrap(), ["web_bridge"])
+        self.assertTrue(m.is_enabled("web_bridge"))
+        m.disable("web_bridge")
+        self.assertEqual(m.bootstrap(), [])          # 见过就不再自动开
+        self.assertFalse(m.is_enabled("web_bridge"))
+
     def test_load_uses_legacy_metadata(self):
         write_legacy(self.mods_dir, "web_search_mod")
         m = self.manager()

@@ -884,21 +884,27 @@ class ModManager:
         self.unload(mid)
 
     def bootstrap(self):
-        """旧单文件插件（mods/*.py）第一次升级时自动纳入启用列表，只做一次。"""
+        """单文件插件（mods/*.py）自动接管：
+
+        - 第一次见到就纳入启用列表（丢进 mods/ 就生效，符合旧直觉）；
+        - 记进 legacy_seen，之后你手动停用的不会自动再开；
+        - 目录型 MOD 不在此列，仍需显式启用。
+        """
         cfg = self._mods_cfg()
-        if cfg.get("legacy_adopted"):
-            return []
-        legacy = [mid for mid, man in self.scan().items() if man.get("legacy")]
-        if legacy:
+        seen = set(cfg.get("legacy_seen") or [])
+        found = [mid for mid, man in self.scan().items() if man.get("legacy")]
+        new = [mid for mid in found if mid not in seen]
+        if new:
             ids = list(cfg["enabled"])
-            for mid in legacy:
+            for mid in new:
                 if mid not in ids:
                     ids.append(mid)
             cfg["enabled"] = ids
-            self._log("MOD", f"🧩 已接管 {len(legacy)} 个旧接口插件：{', '.join(legacy)}")
+            self._log("MOD", f"🧩 已接管 {len(new)} 个旧接口插件：{', '.join(new)}")
+        cfg["legacy_seen"] = sorted(set(seen) | set(found))
         cfg["legacy_adopted"] = True
         save_json(self.soul_path, self.soul)
-        return legacy
+        return new
 
     def reload_all(self):
         for mid in list(self.records):
