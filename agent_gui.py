@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import scrolledtext, messagebox, simpledialog, ttk
 import requests, re, os, sys, threading, subprocess, base64, time, ntplib, json, ctypes, string, concurrent.futures
-import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback
+import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback, queue
 import numpy as np, gc
 
 # ================= 配置区 =================
@@ -1051,11 +1051,42 @@ class ModManager:
                          "notes": notes, "ok": not issues})
         return rows
 
+# ================= 界面主题（v1.0.3 UI 优化） =================
+UI_BG = "#f4f5f7"
+UI_CARD = "#ffffff"
+UI_LINE = "#e4e7ec"
+UI_TEXT = "#1f2329"
+UI_MUTED = "#6b7280"
+UI_ACCENT = "#2f6fed"
+UI_ACCENT_DK = "#1d4ed8"
+UI_OK = "#15803d"
+UI_USER = "#1d4ed8"
+UI_AI = "#0f766e"
+UI_DEBUG = "#7c3aed"
+
+FONT_UI = ("Microsoft YaHei UI", 10)
+FONT_UI_S = ("Microsoft YaHei UI", 9)
+FONT_UI_B = ("Microsoft YaHei UI", 10, "bold")
+FONT_TITLE = ("Microsoft YaHei UI", 15, "bold")
+FONT_CHAT = ("Microsoft YaHei UI", 10)
+FONT_MONO = ("Consolas", 9)
+
+
+def _enable_dpi():
+    """让 Windows 缩放屏上的字别糊（必须在 Tk() 之前调用）。"""
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
 class AI_Agent:
     def __init__(self, root):
         self.root = root
         self.root.title(f"Aster AI - v{APP_VERSION}")
-        self.root.geometry("760x800")
 
         self.soul = load_json(SOUL_JSON, DEFAULT_SOUL)
         self.memory = load_json(MEMORY_JSON, DEFAULT_MEMORY)
@@ -1066,48 +1097,17 @@ class AI_Agent:
         self.is_processing = False
         self._debug_on = True
         self.current_sub_identity = None
+        self._input_history = []
+        self._hist_idx = -1
+        self._busy = False
+        self._ui_queue = queue.Queue()
 
-        # ---- 顶部工具栏 ----
-        f_top = tk.Frame(root); f_top.pack(pady=5, fill=tk.X, padx=10)
-
-        tk.Label(f_top, text="后端:", font=("宋体", 10)).pack(side=tk.LEFT)
         self.backend_var = tk.StringVar(value=self.soul.get("active_backend", "cloud"))
-        self._rebuild_backend_radios(f_top)
-
         self.fallback_var = tk.BooleanVar(value=bool(self.soul.get("auto_fallback", True)))
-        tk.Checkbutton(f_top, text="🔁 降级", variable=self.fallback_var, font=("宋体", 10),
-                       fg="#00695c", command=self.save_fallback).pack(side=tk.LEFT, padx=4)
-
         self.debug_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(f_top, text="🐞 调试", variable=self.debug_var, font=("宋体", 10), fg="#6a1b9a",
-                       command=lambda: setattr(self, "_debug_on", self.debug_var.get())).pack(side=tk.LEFT, padx=2)
 
-        # ---- 副身份控件 ----
-        f_sub = tk.Frame(root); f_sub.pack(pady=2, fill=tk.X, padx=10)
-        tk.Label(f_sub, text="主身份: Aster（固定）", font=("宋体", 9), fg="#2e7d32").pack(side=tk.LEFT)
-        tk.Label(f_sub, text="  |  副身份扮演:", font=("宋体", 9), fg="#555").pack(side=tk.LEFT)
-        self.sub_entry = tk.Entry(f_sub, width=16, font=("宋体", 9))
-        self.sub_entry.pack(side=tk.LEFT, padx=2)
-        self.sub_entry.insert(0, "留空=Aster")
-        self.sub_entry.bind("<FocusIn>", lambda e: self.sub_entry.delete(0, tk.END) if self.sub_entry.get() == "留空=Aster" else None)
-        tk.Button(f_sub, text="应用", font=("宋体", 9), bg="#e3f2fd",
-                  command=self.apply_sub_identity).pack(side=tk.LEFT, padx=2)
-        self.sub_label = tk.Label(f_sub, text="当前：纯 Aster", font=("宋体", 9), fg="#6a1b9a")
-        self.sub_label.pack(side=tk.LEFT, padx=4)
-
-        # ---- 功能按钮 ----
-        f_btn = tk.Frame(root); f_btn.pack(pady=2, fill=tk.X, padx=10)
-        for text, cmd, bg in [("📖 指令", self.open_cmd_panel, "#fff9c4"), ("⚙️ 设置", self.open_set_panel, "#e0e0e0"),
-                              ("启动引擎", self.restart_btn, "#ffcdd2"), ("新建对话", self.clear_chat, "#f0f0f0")]:
-            tk.Button(f_btn, text=text, command=cmd, bg=bg, font=("宋体", 10)).pack(side=tk.RIGHT, padx=2)
-
-        self.chat = scrolledtext.ScrolledText(root, wrap=tk.WORD, state="disabled", font=("宋体", 11))
-        self.chat.pack(padx=10, pady=10, fill=tk.BOTH, expand=True)
-
-        f_bot = tk.Frame(root); f_bot.pack(fill=tk.X, padx=10, pady=10)
-        self.entry = tk.Entry(f_bot, font=("宋体", 11)); self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=5)
-        self.entry.bind("<Return>", lambda e: self.handle_input())
-        tk.Button(f_bot, text="发送", command=self.handle_input, bg="#4CAF50", fg="white", font=("宋体", 10)).pack(side=tk.RIGHT, padx=5, ipadx=10, ipady=3)
+        self._build_ui()
+        self._update_status()
 
         threading.Thread(target=time_daemon, daemon=True).start()
         self.log("系统", f"🌟 Aster AI v{APP_VERSION} 已启动（后端: {self.soul.get('active_backend')}，本地: {'✅' if self.soul.get('local_ready') else '⏳'}）。")
@@ -1132,6 +1132,322 @@ class AI_Agent:
 
         threading.Thread(target=self.init_env, daemon=True).start()
 
+    # ================= 界面 =================
+    def _build_ui(self):
+        root = self.root
+        root.configure(bg=UI_BG)
+        root.minsize(760, 560)
+        root.geometry((self.soul.get("ui") or {}).get("geometry") or "900x820")
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
+        try:
+            self.root.tk.call("tk", "scaling", max(1.0, self.root.winfo_fpixels("1i") / 96.0))
+        except Exception:
+            pass
+
+        # ---- 顶栏：品牌 + 后端 ----
+        header = tk.Frame(root, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
+        header.pack(fill=tk.X)
+        self.header = header
+        top = tk.Frame(header, bg=UI_CARD)
+        top.pack(fill=tk.X, padx=14, pady=(10, 6))
+        tk.Label(top, text="Aster", font=FONT_TITLE, bg=UI_CARD, fg=UI_TEXT).pack(side=tk.LEFT)
+        tk.Label(top, text=f"v{APP_VERSION}", font=("Microsoft YaHei UI", 8), bg="#eaf1ff",
+                 fg=UI_ACCENT_DK, padx=6, pady=1).pack(side=tk.LEFT, padx=(8, 0), pady=(6, 0))
+        self._backend_box = tk.Frame(top, bg=UI_CARD)
+        self._backend_box.pack(side=tk.RIGHT)
+        self._rebuild_backend_radios(self._backend_box)
+
+        # ---- 工具栏 ----
+        tools = tk.Frame(header, bg=UI_CARD)
+        tools.pack(fill=tk.X, padx=14, pady=(0, 10))
+        for text, cmd in (("📖 指令", self.open_cmd_panel), ("⚙ 设置", self.open_set_panel),
+                          ("🧩 MOD", self.open_mod_panel), ("↻ 引擎", self.restart_btn),
+                          ("✚ 新对话", self.clear_chat)):
+            self._flat_button(tools, text, cmd).pack(side=tk.LEFT, padx=(0, 6))
+        self._toggle(tools, "🐞 调试", self.debug_var, self._on_toggle_debug).pack(side=tk.RIGHT, padx=(6, 0))
+        self._toggle(tools, "🔁 降级", self.fallback_var, self.save_fallback).pack(side=tk.RIGHT, padx=(6, 0))
+
+        # ---- 副身份 ----
+        sub = tk.Frame(root, bg=UI_BG)
+        sub.pack(fill=tk.X, padx=14, pady=(8, 0))
+        tk.Label(sub, text="主身份 Aster（固定）", font=FONT_UI_S, bg=UI_BG, fg=UI_OK).pack(side=tk.LEFT)
+        tk.Label(sub, text="· 副身份", font=FONT_UI_S, bg=UI_BG, fg=UI_MUTED).pack(side=tk.LEFT, padx=(12, 6))
+        self.sub_entry = self._make_entry(sub, width=18)
+        self.sub_entry.pack(side=tk.LEFT)
+        self._placeholder(self.sub_entry, "留空 = 纯 Aster")
+        self._flat_button(sub, "应用", self.apply_sub_identity, padx=8, pady=2).pack(side=tk.LEFT, padx=6)
+        self.sub_label = tk.Label(sub, text="当前：纯 Aster", font=FONT_UI_S, bg=UI_BG, fg=UI_DEBUG)
+        self.sub_label.pack(side=tk.LEFT, padx=4)
+
+        # ---- 状态栏（先占底部，再放输入区，最后让对话区吃满剩余）----
+        status = tk.Frame(root, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
+        status.pack(fill=tk.X, side=tk.BOTTOM)
+        self._status_left = tk.Label(status, text="", font=("Microsoft YaHei UI", 8),
+                                     bg=UI_CARD, fg=UI_MUTED)
+        self._status_left.pack(side=tk.LEFT, padx=12, pady=5)
+        self._status_right = tk.Label(status, text="", font=("Microsoft YaHei UI", 8),
+                                      bg=UI_CARD, fg=UI_MUTED)
+        self._status_right.pack(side=tk.RIGHT, padx=12, pady=5)
+
+        # ---- 输入区 ----
+        bottom = tk.Frame(root, bg=UI_BG)
+        bottom.pack(fill=tk.X, side=tk.BOTTOM, padx=14, pady=(8, 8))
+        tk.Label(bottom, text="Enter 发送 · Shift+Enter 换行 · ↑/↓ 翻历史",
+                 font=("Microsoft YaHei UI", 8), bg=UI_BG, fg=UI_MUTED).pack(side=tk.BOTTOM, anchor="w", pady=(4, 0))
+        row = tk.Frame(bottom, bg=UI_BG)
+        row.pack(fill=tk.X, side=tk.TOP)
+        box = tk.Frame(row, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
+        box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.entry = tk.Text(box, height=2, font=FONT_CHAT, bg=UI_CARD, fg=UI_TEXT, relief="flat",
+                             bd=0, padx=10, pady=8, wrap=tk.WORD, insertbackground=UI_TEXT,
+                             highlightthickness=0)
+        self.entry.pack(fill=tk.BOTH, expand=True)
+        self.entry.bind("<Return>", self._on_return)
+        self.entry.bind("<Control-Return>", self._on_ctrl_return)
+        self.entry.bind("<Up>", self._history_prev)
+        self.entry.bind("<Down>", self._history_next)
+        btn_wrap = tk.Frame(row, bg=UI_BG)
+        btn_wrap.pack(side=tk.RIGHT, padx=(8, 0), fill=tk.Y)
+        self.send_btn = tk.Button(btn_wrap, text="发送", command=self.handle_input, font=FONT_UI_B,
+                                  bg=UI_ACCENT, fg="#ffffff", activebackground=UI_ACCENT_DK,
+                                  activeforeground="#ffffff", relief="flat", bd=0,
+                                  padx=24, cursor="hand2")
+        self.send_btn.pack(fill=tk.BOTH, expand=True)
+        self._placeholder(self.entry, "说点什么…")
+
+        # ---- 对话区 ----
+        wrap = tk.Frame(root, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
+        wrap.pack(fill=tk.BOTH, expand=True, padx=14, pady=(8, 0))
+        self.chat = tk.Text(wrap, wrap=tk.WORD, state="disabled", font=FONT_CHAT, bg=UI_CARD,
+                            fg=UI_TEXT, relief="flat", bd=0, padx=16, pady=12, spacing2=3,
+                            cursor="arrow", selectbackground="#cfe0ff")
+        sb = tk.Scrollbar(wrap, command=self.chat.yview, width=10, bd=0, relief="flat",
+                          troughcolor=UI_BG, bg="#c9ced8", activebackground="#aab1bd")
+        self.chat.config(yscrollcommand=sb.set)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.chat.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._config_chat_tags()
+        self.root.after(60, self._drain_ui_queue)
+        self.root.after(60000, self._tick)
+
+    def _flat_button(self, parent, text, cmd, padx=10, pady=4, bg="#eef1f6", fg=UI_TEXT):
+        return tk.Button(parent, text=text, command=cmd, font=FONT_UI_S, bg=bg, fg=fg,
+                         activebackground="#e3e8f1", activeforeground=fg,
+                         relief="flat", bd=0, padx=padx, pady=pady, cursor="hand2")
+
+    def _toggle(self, parent, text, var, cmd):
+        return tk.Checkbutton(parent, text=text, variable=var, indicatoron=False, bd=0,
+                              relief="flat", font=FONT_UI_S, bg="#eef1f6", fg=UI_MUTED,
+                              selectcolor="#dbe7ff", activebackground="#e3e8f1",
+                              padx=9, pady=3, cursor="hand2", command=cmd)
+
+    def _make_entry(self, parent, width=18):
+        return tk.Entry(parent, width=width, font=FONT_UI_S, bg=UI_CARD, fg=UI_TEXT,
+                        relief="flat", bd=0, insertbackground=UI_TEXT, highlightthickness=1,
+                        highlightbackground=UI_LINE, highlightcolor=UI_ACCENT)
+
+    def _placeholder(self, widget, text):
+        """给输入框加占位提示，聚焦即消失（Entry / Text 都支持）。"""
+        is_text = isinstance(widget, tk.Text)
+        idx = "1.0" if is_text else 0
+        end = tk.END
+        state = {"active": False}
+
+        def cur():
+            return (widget.get("1.0", "end-1c") if is_text else widget.get()).strip()
+
+        def show():
+            if cur() == "":
+                widget.insert(idx, text)
+                widget.configure(fg="#9aa1ac")
+                state["active"] = True
+
+        def hide(_=None):
+            if state["active"]:
+                widget.delete(idx, end)
+                widget.configure(fg=UI_TEXT)
+                state["active"] = False
+
+        show()
+        widget.bind("<FocusIn>", hide, add="+")
+        widget.bind("<FocusOut>", lambda e: show(), add="+")
+        widget._ph = state
+
+    def _on_toggle_debug(self):
+        self._debug_on = self.debug_var.get()
+
+    def _config_chat_tags(self):
+        c = self.chat
+        c.tag_configure("gap", spacing1=12)
+        c.tag_configure("h_user", foreground=UI_USER, font=("Microsoft YaHei UI", 9, "bold"), spacing1=2)
+        c.tag_configure("h_ai", foreground=UI_AI, font=("Microsoft YaHei UI", 9, "bold"), spacing1=2)
+        c.tag_configure("h_sys", foreground=UI_MUTED, font=("Microsoft YaHei UI", 8, "bold"), spacing1=2)
+        c.tag_configure("h_debug", foreground=UI_DEBUG, font=("Microsoft YaHei UI", 8, "bold"), spacing1=2)
+        c.tag_configure("h_mod", foreground=UI_DEBUG, font=("Microsoft YaHei UI", 8, "bold"), spacing1=2)
+        for kind in ("user", "ai", "sys", "debug", "mod"):
+            c.tag_configure(f"b_{kind}", spacing3=2,
+                            font=FONT_MONO if kind == "debug" else FONT_CHAT)
+        c.tag_configure("b_user", foreground=UI_TEXT)
+        c.tag_configure("b_ai", foreground=UI_TEXT)
+        c.tag_configure("b_sys", foreground=UI_MUTED)
+        c.tag_configure("b_debug", foreground="#8b5cf6")
+        c.tag_configure("b_mod", foreground="#6d5bd0")
+
+    @staticmethod
+    def _sender_kind(sender):
+        s = sender or ""
+        if s.startswith("您"):
+            return "user"
+        if s.startswith("AI"):
+            return "ai"
+        if s.startswith("调试"):
+            return "debug"
+        if s.startswith("MOD"):
+            return "mod"
+        return "sys"
+
+    def _append_to_chat(self, sender, msg):
+        chat = getattr(self, "chat", None)
+        if chat is None:
+            return
+        try:
+            kind = self._sender_kind(sender)
+            at_bottom = chat.yview()[1] >= 0.985
+            chat.configure(state="normal")
+            chat.insert(tk.END, "\n", ("gap",))
+            chat.insert(tk.END, f"{sender}  {time.strftime('%H:%M')}\n", (f"h_{kind}",))
+            chat.insert(tk.END, f"{msg}\n", (f"b_{kind}",))
+            if int(chat.index("end-1c").split(".")[0]) > 800:
+                chat.delete("1.0", "200.0")
+            chat.configure(state="disabled")
+            if at_bottom or kind == "user":
+                chat.see(tk.END)
+        except Exception:
+            pass
+
+    def _input_text(self):
+        try:
+            if getattr(self.entry, "_ph", {}).get("active"):
+                return ""
+            return self.entry.get("1.0", "end-1c").strip()
+        except Exception:
+            return ""
+
+    def _set_input(self, text):
+        try:
+            self.entry.delete("1.0", tk.END)
+            self.entry.insert("1.0", text)
+            self.entry.focus_set()
+        except Exception:
+            pass
+
+    def _input_clear(self):
+        try:
+            self.entry.delete("1.0", tk.END)
+        except Exception:
+            pass
+
+    def _input_state(self, enabled):
+        """对话处理中禁用输入与发送，避免连发。"""
+        try:
+            self.entry.configure(state="normal" if enabled else "disabled")
+            self.send_btn.configure(state="normal" if enabled else "disabled",
+                                    bg=UI_ACCENT if enabled else "#c7cdd8",
+                                    cursor="hand2" if enabled else "arrow")
+        except Exception:
+            pass
+
+    def _on_return(self, event=None):
+        if event is not None and (event.state & 0x0001):
+            return None          # Shift+Enter：换行
+        self.handle_input()
+        return "break"
+
+    def _on_ctrl_return(self, event=None):
+        self.handle_input()
+        return "break"
+
+    def _remember_input(self, text):
+        if not text:
+            return
+        if not self._input_history or self._input_history[-1] != text:
+            self._input_history.append(text)
+            self._input_history = self._input_history[-50:]
+        self._hist_idx = -1
+
+    def _history_prev(self, event=None):
+        try:
+            if self.entry.index("insert") != self.entry.index("1.0"):
+                return None
+            if not self._input_history:
+                return None
+            self._hist_idx = (len(self._input_history) - 1 if self._hist_idx < 0
+                              else max(0, self._hist_idx - 1))
+            self._set_input(self._input_history[self._hist_idx])
+            return "break"
+        except Exception:
+            return None
+
+    def _history_next(self, event=None):
+        try:
+            if self._hist_idx < 0:
+                return None
+            self._hist_idx += 1
+            if self._hist_idx >= len(self._input_history):
+                self._hist_idx = -1
+                self._set_input("")
+            else:
+                self._set_input(self._input_history[self._hist_idx])
+            return "break"
+        except Exception:
+            return None
+
+    def _update_status(self):
+        try:
+            be = self.soul.get("active_backend", "cloud")
+            model = (self.soul.get("backends", {}).get(be) or {}).get("model") or "未配置"
+            local = "已就绪" if self.soul.get("local_ready") else "未生成"
+            mods = len(self.mods.records) if getattr(self, "mods", None) else 0
+            self._status_left.config(
+                text=(f"{'☁ 云端' if be == 'cloud' else '⌨ 本地'} · {model}"
+                      f" · 降级{'开' if self.soul.get('auto_fallback') else '关'}"
+                      f" · 本地模型{local}"))
+            self._status_right.config(
+                text=(f"MOD {mods} · 记忆 {len(self.memory.get('knowledge_db', []))} 条"
+                      f" · {time.strftime('%H:%M')}"),
+                fg=UI_MUTED)
+        except Exception:
+            pass
+
+    def _set_busy(self, busy):
+        self._busy = bool(busy)
+        try:
+            if busy:
+                self._status_right.config(text="⏳ 思考中…", fg=UI_ACCENT)
+            else:
+                self._update_status()
+        except Exception:
+            pass
+
+    def _tick(self):
+        try:
+            if not self._busy:
+                self._update_status()
+            self.root.after(60000, self._tick)
+        except Exception:
+            pass
+
+    def _on_close(self):
+        try:
+            self.soul.setdefault("ui", {})["geometry"] = self.root.geometry()
+            save_json(SOUL_JSON, self.soul)
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
     # ================= 后端选择 =================
     def _rebuild_backend_radios(self, parent):
         for w in getattr(self, "_backend_widgets", []):
@@ -1140,18 +1456,23 @@ class AI_Agent:
         self._backend_widgets = []
 
         active = self.soul.get("active_backend", "cloud")
-        for name, label in [("cloud", "☁️ 云端"), ("local", "🖥️ 本地")]:
-            rb = tk.Radiobutton(parent, text=label, variable=self.backend_var,
-                                value=name, font=("宋体", 10),
+        for name, label in [("cloud", "☁ 云端"), ("local", "⌨ 本地")]:
+            on = (name == active)
+            rb = tk.Radiobutton(parent, text=label, variable=self.backend_var, value=name,
+                                indicatoron=False, bd=0, relief="flat", font=FONT_UI_S,
+                                padx=12, pady=4, cursor="hand2",
+                                bg=UI_ACCENT if on else "#eef1f6",
+                                fg="#ffffff" if on else UI_MUTED,
+                                selectcolor=UI_ACCENT, activebackground=UI_ACCENT_DK,
+                                activeforeground="#ffffff",
                                 command=lambda n=name: self.switch_backend(n))
-            if name == active:
-                rb.select()
-            rb.pack(side=tk.LEFT, padx=2)
+            rb.pack(side=tk.LEFT, padx=(0, 2))
             self._backend_widgets.append(rb)
 
-        cur_model = self.soul.get("backends", {}).get(active, {}).get("model", "未设置")
-        lb = tk.Label(parent, text=f"｜{cur_model}", font=("宋体", 9), fg="#555")
-        lb.pack(side=tk.LEFT, padx=4)
+        cur_model = (self.soul.get("backends", {}).get(active) or {}).get("model") or "未配置"
+        lb = tk.Label(parent, text=cur_model, font=("Microsoft YaHei UI", 8), bg="#f0f2f5",
+                      fg=UI_MUTED, padx=8, pady=4)
+        lb.pack(side=tk.LEFT, padx=(8, 0))
         self._backend_widgets.append(lb)
 
     def switch_backend(self, name):
@@ -1164,7 +1485,7 @@ class AI_Agent:
         self.soul["active_backend"] = name
         save_json(SOUL_JSON, self.soul)
         self.log("系统", f"🔄 已切换后端: {name}")
-        self._rebuild_backend_radios(self.root.winfo_children()[0])
+        self._rebuild_backend_radios(self._backend_box)
 
     def save_fallback(self):
         self.soul["auto_fallback"] = self.fallback_var.get()
@@ -1172,8 +1493,9 @@ class AI_Agent:
 
     # ================= 身份 =================
     def apply_sub_identity(self):
-        v = self.sub_entry.get().strip()
-        self.current_sub_identity = v if v and v != "留空=Aster" else None
+        v = self.sub_entry.get()
+        v = "" if getattr(self.sub_entry, "_ph", {}).get("active") else v.strip()
+        self.current_sub_identity = v or None
         self.sub_label.config(text=f"当前：{self.current_sub_identity or '纯 Aster'}")
         self.log("系统", f"🎭 副身份：{self.current_sub_identity or '无（纯 Aster）'}")
 
@@ -1192,7 +1514,7 @@ class AI_Agent:
                 self.soul["active_backend"] = "cloud"
                 save_json(SOUL_JSON, self.soul)
                 self.backend_var.set("cloud")
-                self._rebuild_backend_radios(self.root.winfo_children()[0])
+                self._rebuild_backend_radios(self._backend_box)
                 return
         self.log("系统", "✅ 本地引擎在线，编译身份...")
         if self.compile_modelfile():
@@ -1209,7 +1531,7 @@ class AI_Agent:
         self.soul["active_backend"] = "local"
         save_json(SOUL_JSON, self.soul)
         self.backend_var.set("local")
-        self._rebuild_backend_radios(self.root.winfo_children()[0])
+        self._rebuild_backend_radios(self._backend_box)
         threading.Thread(target=self._ensure_local, daemon=True).start()
 
     def import_local_model(self):
@@ -1230,7 +1552,7 @@ class AI_Agent:
         else:
             self.log("系统", f"⚠️ 未知模型名 {val}，应为 aster 或 aster-next。"); return
         save_json(SOUL_JSON, self.soul)
-        self._rebuild_backend_radios(self.root.winfo_children()[0])
+        self._rebuild_backend_radios(self._backend_box)
 
     def test_candidate(self):
         if not self.soul.get("local_next_ready", False):
@@ -1254,7 +1576,7 @@ class AI_Agent:
             self.soul["local_next_ready"] = False
             save_json(SOUL_JSON, self.soul)
             self.log("系统", "✅ 已滚动替换：aster-next → aster。")
-            self._rebuild_backend_radios(self.root.winfo_children()[0])
+            self._rebuild_backend_radios(self._backend_box)
         except Exception as e:
             self.log("系统", f"❌ 替换失败: {e}")
 
@@ -1269,7 +1591,7 @@ class AI_Agent:
             self.soul["local_next_ready"] = False
             save_json(SOUL_JSON, self.soul)
             self.log("系统", "🗑️ 候选版已删除，继续用 aster。")
-            self._rebuild_backend_radios(self.root.winfo_children()[0])
+            self._rebuild_backend_radios(self._backend_box)
         except Exception as e:
             self.log("系统", f"❌ 删除失败: {e}")
 
@@ -1403,13 +1725,17 @@ class AI_Agent:
 
     # ================= 输入与请求 =================
     def handle_input(self):
-        if self.is_processing: return
-        text = self.entry.get().strip()
-        if not text: return
-        self.entry.delete(0, tk.END)
+        if self.is_processing:
+            return
+        text = self._input_text()
+        if not text:
+            return
+        self._remember_input(text)
+        self._input_clear()
         self.log("您", text)
         self.is_processing = True
-        self.entry.config(state="disabled")
+        self._input_state(False)
+        self._set_busy(True)
         threading.Thread(target=self.process, args=(text,), daemon=True).start()
 
     def init_env(self):
@@ -1427,7 +1753,7 @@ class AI_Agent:
             self.log("系统", "🖥️ 本地未生成，仅云端可用。")
 
     def restart_btn(self):
-        self.log("系统", "🔄 正在启动引擎..."); self.entry.config(state="disabled")
+        self.log("系统", "🔄 正在启动引擎..."); self._input_state(False)
         def run():
             kill_ollama()
             if start_and_wait(self.log):
@@ -1436,42 +1762,51 @@ class AI_Agent:
                 save_json(SOUL_JSON, self.soul)
             else:
                 self.log("系统", "❌ 启动失败。")
-            self.entry.config(state="normal")
+            self._input_state(True)
         threading.Thread(target=run, daemon=True).start()
 
     def clear_chat(self):
         self.chat.config(state="normal"); self.chat.delete(1.0, tk.END); self.chat.config(state="disabled")
-        self.log("系统", "🧹 已清空"); gc.collect()
+        self.log("系统", "🧹 已开始新对话"); gc.collect()
+
+    def _ui_call(self, fn):
+        """后台线程不要直接碰 Tk：放进队列，由主线程的轮询取出执行。"""
+        try:
+            if threading.current_thread() is threading.main_thread():
+                fn()
+            else:
+                self._ui_queue.put(fn)
+        except Exception:
+            pass
+
+    def _drain_ui_queue(self):
+        try:
+            while True:
+                try:
+                    fn = self._ui_queue.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    fn()
+                except Exception:
+                    pass
+        finally:
+            try:
+                self.root.after(60, self._drain_ui_queue)
+            except Exception:
+                pass
 
     def log(self, sender, msg):
         file_log(sender, msg)
-        try:
-            self.chat.config(state="normal")
-            self.chat.insert(tk.END, f"\n[{sender}]:\n{msg}\n")
-            lines = int(self.chat.index("end-1c").split(".")[0])
-            if lines > 400: self.chat.delete("1.0", "100.0")
-            for tag, color in [("您", "#1976D2"), ("AI", "#388E3C"), ("系统", "#757575"),
-                               ("调试/检索", "#9c27b0"), ("调试/历史", "#9c27b0"), ("调试/Prompt", "#6a1b9a")]:
-                self.chat.tag_config(tag, foreground=color)
-            self.chat.config(state="disabled"); self.chat.see(tk.END)
-        except Exception:
-            pass  # 关窗时后台线程还在写日志，属正常
+        self._ui_call(lambda: self._append_to_chat(sender, msg))
 
     def mod_log(self, sender, msg):
-        """MOD 线程写日志：文件直写，界面走 after()，避免跨线程直接碰 Tk。"""
+        """MOD 线程写日志：文件直写，界面排队交给主线程。"""
         file_log(sender, msg)
-        try:
-            self.root.after(0, lambda s=sender, m=msg: self._log_ui(s, m))
-        except Exception:
-            pass
+        self._ui_call(lambda: self._append_to_chat(sender, msg))
 
     def _log_ui(self, sender, msg):
-        try:
-            self.chat.config(state="normal")
-            self.chat.insert(tk.END, f"\n[{sender}]:\n{msg}\n")
-            self.chat.config(state="disabled"); self.chat.see(tk.END)
-        except Exception:
-            pass
+        self._append_to_chat(sender, msg)
 
     def debug(self, tag, msg):
         file_log(f"DEBUG/{tag}", msg)
@@ -1480,7 +1815,7 @@ class AI_Agent:
 
     def finish_process(self):
         self.is_processing = False
-        self.entry.config(state="normal")
+        self._ui_call(lambda: (self._input_state(True), self._set_busy(False)))
 
     def _push_history(self, user, ai):
         bad_kw = ["人工智能", "AI助手", "语言模型", "帮助程序", "商业智能平台", "通义千问", "阿里云"]
@@ -1782,23 +2117,50 @@ class AI_Agent:
     # ================= 面板 =================
     def open_cmd_panel(self):
         def build(p):
-            lb = tk.Listbox(p, font=("宋体", 11)); lb.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
-            def refresh():
-                lb.delete(0, tk.END)
+            p.configure(bg=UI_BG)
+            top = tk.Frame(p, bg=UI_BG)
+            top.pack(fill=tk.X, padx=14, pady=(12, 6))
+            tk.Label(top, text="指令字典", font=FONT_UI_B, bg=UI_BG, fg=UI_TEXT).pack(side=tk.LEFT)
+            tk.Label(top, text="双击可改", font=("Microsoft YaHei UI", 8), bg=UI_BG,
+                     fg=UI_MUTED).pack(side=tk.LEFT, padx=8)
+            q_var = tk.StringVar()
+            tk.Label(top, text="搜索", font=("Microsoft YaHei UI", 8), bg=UI_BG,
+                     fg=UI_MUTED).pack(side=tk.RIGHT, padx=(6, 0))
+            tk.Entry(top, textvariable=q_var, width=16, font=FONT_UI_S, bg=UI_CARD, fg=UI_TEXT,
+                     relief="flat", bd=0, highlightthickness=1, highlightbackground=UI_LINE,
+                     highlightcolor=UI_ACCENT).pack(side=tk.RIGHT)
+
+            lb = tk.Listbox(p, font=FONT_UI, bg=UI_CARD, fg=UI_TEXT, relief="flat", bd=0,
+                            highlightthickness=1, highlightbackground=UI_LINE,
+                            selectbackground="#dbe7ff", selectforeground=UI_TEXT,
+                            activestyle="none")
+            lb.pack(fill=tk.BOTH, expand=True, padx=14, pady=(4, 8))
+
+            def rows():
                 cc = self.soul.get("custom_commands", {})
-                lb.insert(tk.END, "── 内置指令 ──")
-                for k in BUILTIN_COMMANDS.keys():
-                    if k in cc: lb.insert(tk.END, f"{k}  ->  {cc[k]}")
-                lb.insert(tk.END, "── 自定义指令 ──")
-                for k, v in cc.items():
-                    if k not in BUILTIN_COMMANDS:
-                        lb.insert(tk.END, f"{k}  ->  {v}")
-                lb.insert(tk.END, "── MOD 指令 ──")
                 mc = self.mods.commands() if getattr(self, "mods", None) else {}
-                if not mc:
-                    lb.insert(tk.END, "（无：设置 → MOD 管理 里启用 MOD）")
-                for k, (mid, desc) in mc.items():
-                    lb.insert(tk.END, f"{k}  ->  {desc}  〔mod:{mid}〕")
+                out = ["── 内置指令 ──"]
+                out += [f"{k}  ->  {cc[k]}" for k in BUILTIN_COMMANDS if k in cc]
+                out.append("── 自定义指令 ──")
+                out += [f"{k}  ->  {v}" for k, v in cc.items() if k not in BUILTIN_COMMANDS]
+                out.append("── MOD 指令 ──")
+                out += ([f"{k}  ->  {desc}  〔mod:{mid}〕" for k, (mid, desc) in mc.items()]
+                        or ["（无：设置 → MOD 管理 里启用 MOD）"])
+                return out
+
+            def refresh(*_):
+                lb.delete(0, tk.END)
+                needle = q_var.get().strip().lower()
+                for line in rows():
+                    if needle and not line.startswith("──") and needle not in line.lower():
+                        continue
+                    idx = lb.size()
+                    lb.insert(tk.END, line)
+                    if line.startswith("──"):
+                        lb.itemconfig(idx, foreground=UI_MUTED)
+                    elif "〔mod:" in line:
+                        lb.itemconfig(idx, foreground="#6d5bd0")
+
             def on_edit(e):
                 sel = lb.curselection()
                 if not sel or getattr(self, "_dlg_cmd_busy", False): return
@@ -1817,6 +2179,7 @@ class AI_Agent:
                         c2[nc] = nd; self.soul["custom_commands"] = c2
                         save_json(SOUL_JSON, self.soul); refresh()
                 finally: self._dlg_cmd_busy = False
+
             def add():
                 if getattr(self, "_dlg_cmd_busy", False): return
                 self._dlg_cmd_busy = True
@@ -1828,6 +2191,7 @@ class AI_Agent:
                         c[nc] = nd; self.soul["custom_commands"] = c
                         save_json(SOUL_JSON, self.soul); refresh()
                 finally: self._dlg_cmd_busy = False
+
             def rem():
                 sel = lb.curselection()
                 if not sel: return
@@ -1841,17 +2205,23 @@ class AI_Agent:
                 c.pop(k, None)
                 self.soul["custom_commands"] = c
                 save_json(SOUL_JSON, self.soul); refresh()
-            lb.bind("<Double-Button-1>", on_edit); refresh()
-            f = tk.Frame(p); f.pack(pady=10)
-            tk.Button(f, text="➕ 新增", command=add, bg="#c8e6c9").pack(side=tk.LEFT, padx=6)
-            tk.Button(f, text="❌ 删除", command=rem, bg="#ffcdd2").pack(side=tk.LEFT, padx=6)
-            tk.Button(f, text="📚 JSON 记忆", command=self.open_json_mem_panel, bg="#e8f5e9").pack(side=tk.LEFT, padx=6)
-            tk.Button(f, text="🗄️ SQL 记忆", command=self.open_sql_panel, bg="#e3f2fd").pack(side=tk.LEFT, padx=6)
-        self._singleton_window("_win_cmd", "指令字典", "640x500", build)
+
+            q_var.trace_add("write", lambda *_: refresh())
+            lb.bind("<Double-Button-1>", on_edit)
+            refresh()
+            f = tk.Frame(p, bg=UI_BG); f.pack(pady=(0, 12))
+            self._flat_button(f, "➕ 新增", add).pack(side=tk.LEFT, padx=4)
+            self._flat_button(f, "❌ 删除", rem).pack(side=tk.LEFT, padx=4)
+            self._flat_button(f, "📚 JSON 记忆", self.open_json_mem_panel).pack(side=tk.LEFT, padx=4)
+            self._flat_button(f, "🗄️ SQL 记忆", self.open_sql_panel).pack(side=tk.LEFT, padx=4)
+        self._singleton_window("_win_cmd", "指令字典", "660x560", build)
 
     def open_json_mem_panel(self):
         def build(p):
-            lb = tk.Listbox(p, font=("宋体", 11)); lb.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
+            lb = tk.Listbox(p, font=FONT_UI, bg=UI_CARD, fg=UI_TEXT, relief="flat", bd=0,
+                            highlightthickness=1, highlightbackground=UI_LINE,
+                            selectbackground="#dbe7ff", selectforeground=UI_TEXT,
+                            activestyle="none"); lb.pack(fill=tk.BOTH, expand=True, padx=14, pady=10)
             def refresh():
                 lb.delete(0, tk.END)
                 for x in self.memory.get("knowledge_db", []): lb.insert(tk.END, x)
@@ -1888,16 +2258,19 @@ class AI_Agent:
                 self.memory["knowledge_db"] = []; self.memory["vector_cache"] = {}
                 save_json(MEMORY_JSON, self.memory); refresh()
             lb.bind("<Double-Button-1>", on_edit); refresh()
-            f = tk.Frame(p); f.pack(pady=10)
-            tk.Button(f, text="➕ 新增", command=add, bg="#c8e6c9").pack(side=tk.LEFT, padx=6)
-            tk.Button(f, text="❌ 删除", command=rem, bg="#ffcdd2").pack(side=tk.LEFT, padx=6)
-            tk.Button(f, text="🧹 清空", command=clear_all, bg="#ffe0b2").pack(side=tk.LEFT, padx=6)
-            tk.Button(f, text="🔄 刷新", command=refresh, bg="#e0e0e0").pack(side=tk.LEFT, padx=6)
+            f = tk.Frame(p, bg=UI_BG); f.pack(pady=10)
+            self._flat_button(f, "➕ 新增", add).pack(side=tk.LEFT, padx=6)
+            self._flat_button(f, "❌ 删除", rem).pack(side=tk.LEFT, padx=6)
+            self._flat_button(f, "🧹 清空", clear_all).pack(side=tk.LEFT, padx=6)
+            self._flat_button(f, "🔄 刷新", refresh).pack(side=tk.LEFT, padx=6)
         self._singleton_window("_win_json", "JSON 记忆", "600x500", build)
 
     def open_sql_panel(self):
         def build(p):
-            lb = tk.Listbox(p, font=("宋体", 11)); lb.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
+            lb = tk.Listbox(p, font=FONT_UI, bg=UI_CARD, fg=UI_TEXT, relief="flat", bd=0,
+                            highlightthickness=1, highlightbackground=UI_LINE,
+                            selectbackground="#dbe7ff", selectforeground=UI_TEXT,
+                            activestyle="none"); lb.pack(fill=tk.BOTH, expand=True, padx=14, pady=10)
             def _ids():
                 try:
                     conn = sqlite3.connect(CLOUD_DB, timeout=5); cur = conn.cursor()
@@ -1960,46 +2333,82 @@ class AI_Agent:
                 conn = sqlite3.connect(CLOUD_DB, timeout=5); cur = conn.cursor()
                 cur.execute("DELETE FROM facts"); conn.commit(); conn.close(); refresh()
             lb.bind("<Double-Button-1>", on_edit); refresh()
-            f = tk.Frame(p); f.pack(pady=10)
-            tk.Button(f, text="➕ 新增", command=add, bg="#c8e6c9").pack(side=tk.LEFT, padx=6)
-            tk.Button(f, text="❌ 删除", command=rem, bg="#ffcdd2").pack(side=tk.LEFT, padx=6)
-            tk.Button(f, text="🧹 清空", command=clear_all, bg="#ffe0b2").pack(side=tk.LEFT, padx=6)
-            tk.Button(f, text="🔄 刷新", command=refresh, bg="#e0e0e0").pack(side=tk.LEFT, padx=6)
+            f = tk.Frame(p, bg=UI_BG); f.pack(pady=10)
+            self._flat_button(f, "➕ 新增", add).pack(side=tk.LEFT, padx=6)
+            self._flat_button(f, "❌ 删除", rem).pack(side=tk.LEFT, padx=6)
+            self._flat_button(f, "🧹 清空", clear_all).pack(side=tk.LEFT, padx=6)
+            self._flat_button(f, "🔄 刷新", refresh).pack(side=tk.LEFT, padx=6)
         self._singleton_window("_win_sql", "SQL 记忆", "620x500", build)
 
     def open_set_panel(self):
         def build(p):
-            tk.Label(p, text="⚙️ 设置", font=("宋体", 12, "bold")).pack(pady=10)
-            items = [
-                ("🔍 搜索云端模型版本", self.open_cloud_model_panel, "#e1f5fe"),
-                ("✏️ 修改人格", self.prompt_p, "#e0f7fa"),
-                ("🧩 MOD 管理（实验）", self.open_mod_panel, "#ede7f6"),
-                ("🖥️ 尝试启用本地", self.try_enable_local, "#e0e0e0"),
-                ("📥 导入本地模型", self.import_local_model, "#e3f2fd"),
-                ("🧪 测试候选版", self.test_candidate, "#fff9c4"),
-                ("⬆️ 晋升候选版", self.promote_candidate, "#c8e6c9"),
-                ("⬇️ 拒绝候选版", self.reject_candidate, "#ffcdd2"),
-                ("📚 JSON 记忆面板", self.open_json_mem_panel, "#e8f5e9"),
-                ("🗄️ SQL 记忆面板", self.open_sql_panel, "#e3f2fd"),
-                ("📤 导出训练集", self.export_training_data, "#f3e5f5"),
-                ("📊 训练统计", self.training_stats, "#f3e5f5"),
-                ("🔄 重载 JSON", self.reload_json, "#fff9c4"),
-                ("📜 打开 agent.log", self.open_log_file, "#f5f5f5"),
+            p.configure(bg=UI_BG)
+            tk.Label(p, text="设置", font=FONT_TITLE, bg=UI_BG, fg=UI_TEXT).pack(anchor="w", padx=18, pady=(14, 2))
+            tk.Label(p, text=f"Aster AI v{APP_VERSION} · 个人版", font=("Microsoft YaHei UI", 8),
+                     bg=UI_BG, fg=UI_MUTED).pack(anchor="w", padx=18, pady=(0, 10))
+
+            sections = [
+                ("后端与模型", [
+                    ("🔍 搜索云端模型版本", self.open_cloud_model_panel),
+                    ("✏️ 修改人格", self.prompt_p),
+                ]),
+                ("本地引擎", [
+                    ("🖥️ 尝试启用本地", self.try_enable_local),
+                    ("📥 导入本地模型", self.import_local_model),
+                    ("🧪 测试候选版", self.test_candidate),
+                    ("⬆️ 晋升候选版", self.promote_candidate),
+                    ("⬇️ 拒绝候选版", self.reject_candidate),
+                ]),
+                ("MOD（实验）", [
+                    ("🧩 MOD 管理", self.open_mod_panel),
+                ]),
+                ("记忆与训练", [
+                    ("📚 JSON 记忆", self.open_json_mem_panel),
+                    ("🗄️ SQL 记忆", self.open_sql_panel),
+                    ("📤 导出训练集", self.export_training_data),
+                    ("📊 训练统计", self.training_stats),
+                ]),
+                ("维护", [
+                    ("🔄 重载 JSON", self.reload_json),
+                    ("📜 打开 agent.log", self.open_log_file),
+                ]),
             ]
-            for text, cmd, bg in items:
-                tk.Button(p, text=text, command=lambda c=cmd, w=p: [w.destroy(), c()],
-                          bg=bg, font=("宋体", 10), width=34, pady=4).pack(pady=3)
-        self._singleton_window("_win_set", "设置", "420x680", build)
+
+            for title, items in sections:
+                card = tk.Frame(p, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
+                card.pack(fill=tk.X, padx=18, pady=(0, 8))
+                tk.Label(card, text=title, font=("Microsoft YaHei UI", 8, "bold"),
+                         bg=UI_CARD, fg=UI_MUTED).pack(anchor="w", padx=12, pady=(8, 2))
+                grid = tk.Frame(card, bg=UI_CARD)
+                grid.pack(fill=tk.X, padx=8, pady=(0, 8))
+                for i, (text, cmd) in enumerate(items):
+                    btn = self._flat_button(grid, text, cmd, padx=12, pady=6)
+                    btn.config(anchor="w", justify="left")
+                    btn.grid(row=i // 2, column=i % 2, sticky="ew", padx=2, pady=2)
+                grid.columnconfigure(0, weight=1)
+                grid.columnconfigure(1, weight=1)
+        self._singleton_window("_win_set", "设置", "560x760", build)
 
     def open_mod_panel(self):
         def build(p):
-            tk.Label(p, text="🧩 MOD 管理（实验）", font=("宋体", 12, "bold")).pack(pady=(10, 2))
-            tk.Label(p, text=f"目录：{MODS_DIR}", font=("宋体", 8), fg="#777").pack()
-            lb = tk.Listbox(p, font=("宋体", 10), height=11, activestyle="none")
-            lb.pack(fill=tk.BOTH, expand=True, padx=14, pady=6)
-            info = tk.Label(p, text="", font=("宋体", 9), fg="#555", justify="left",
-                            wraplength=560, anchor="w")
-            info.pack(fill=tk.X, padx=14)
+            p.configure(bg=UI_BG)
+            head = tk.Frame(p, bg=UI_BG); head.pack(fill=tk.X, padx=14, pady=(12, 2))
+            tk.Label(head, text="MOD 管理", font=FONT_UI_B, bg=UI_BG, fg=UI_TEXT).pack(side=tk.LEFT)
+            tk.Label(head, text="实验", font=("Microsoft YaHei UI", 8), bg="#eaf1ff",
+                     fg=UI_ACCENT_DK, padx=6, pady=1).pack(side=tk.LEFT, padx=8)
+            head_count = tk.Label(head, text="", font=("Microsoft YaHei UI", 8), bg=UI_BG, fg=UI_MUTED)
+            head_count.pack(side=tk.RIGHT)
+            tk.Label(p, text=f"目录：{MODS_DIR}", font=("Microsoft YaHei UI", 8),
+                     bg=UI_BG, fg=UI_MUTED).pack(anchor="w", padx=14)
+            lb = tk.Listbox(p, font=FONT_UI, height=7, bg=UI_CARD, fg=UI_TEXT, relief="flat",
+                            bd=0, highlightthickness=1, highlightbackground=UI_LINE,
+                            selectbackground="#dbe7ff", selectforeground=UI_TEXT,
+                            activestyle="none")
+            lb.pack(fill=tk.X, padx=14, pady=(6, 4))
+            info = tk.Label(p, text="", font=("Microsoft YaHei UI", 8), bg=UI_BG, fg=UI_MUTED,
+                            justify="left", wraplength=600, anchor="w")
+            info.pack(fill=tk.X, padx=16)
+            tk.Frame(p, bg=UI_BG).pack(fill=tk.BOTH, expand=True)
             cache = {"rows": {}}
 
             def show_info(_=None):
@@ -2030,18 +2439,21 @@ class AI_Agent:
                 lb.delete(0, tk.END)
                 rows = self.mods.status()
                 cache["rows"] = {r["id"]: r for r in rows}
+                head_count.config(text=f"{len(rows)} 个")
                 if not rows:
                     lb.insert(tk.END, "（mods 目录为空：既没有 <id>/manifest.json，也没有旧式 *.py 插件）")
                 for r in rows:
                     if r["enabled"] and r["loaded"]:
-                        mark = "🟢"
+                        mark, color = "●", UI_OK
                     elif r["enabled"]:
-                        mark = "🔴"
+                        mark, color = "●", "#b91c1c"
                     else:
-                        mark = "⚪"
+                        mark, color = "○", UI_MUTED
                     err = f"  ⚠️ {r['error']}" if r["error"] else ""
                     tag = "（旧接口）" if r.get("legacy") else ""
+                    idx = lb.size()
                     lb.insert(tk.END, f"{mark} {r['id']}  {r['name']} v{r['version']}{tag}{err}")
+                    lb.itemconfig(idx, foreground=color)
                 show_info()
 
             def selected():
@@ -2110,57 +2522,70 @@ class AI_Agent:
 
             lb.bind("<<ListboxSelect>>", show_info)
             lb.bind("<Double-Button-1>", lambda e: toggle())
-            f = tk.Frame(p); f.pack(pady=8)
-            tk.Button(f, text="启用/停用", command=toggle, bg="#c8e6c9").pack(side=tk.LEFT, padx=3)
-            tk.Button(f, text="重载", command=reload_one, bg="#e3f2fd").pack(side=tk.LEFT, padx=3)
-            tk.Button(f, text="打开目录", command=open_dir, bg="#e0e0e0").pack(side=tk.LEFT, padx=3)
-            tk.Button(f, text="兼容自检", command=compat, bg="#ffe0b2").pack(side=tk.LEFT, padx=3)
-            tk.Button(f, text="说明", command=readme, bg="#fff9c4").pack(side=tk.LEFT, padx=3)
-            tk.Button(f, text="刷新", command=refresh, bg="#f5f5f5").pack(side=tk.LEFT, padx=3)
+            f = tk.Frame(p, bg=UI_BG); f.pack(pady=(6, 12))
+            self._flat_button(f, "启用/停用", toggle).pack(side=tk.LEFT, padx=3)
+            self._flat_button(f, "重载", reload_one).pack(side=tk.LEFT, padx=3)
+            self._flat_button(f, "打开目录", open_dir).pack(side=tk.LEFT, padx=3)
+            self._flat_button(f, "兼容自检", compat).pack(side=tk.LEFT, padx=3)
+            self._flat_button(f, "说明", readme).pack(side=tk.LEFT, padx=3)
+            self._flat_button(f, "刷新", refresh).pack(side=tk.LEFT, padx=3)
             refresh()
-        self._singleton_window("_win_mods", "MOD 管理", "640x540", build)
+        self._singleton_window("_win_mods", "MOD 管理", "640x440", build)
 
     def open_cloud_model_panel(self):
         def build(p):
+            p.configure(bg=UI_BG)
             cfg = self.soul.get("backends", {}).get("cloud", {})
-            tk.Label(p, text="配置云端后端", font=("宋体", 12, "bold")).pack(pady=8)
+            tk.Label(p, text="云端后端", font=FONT_UI_B, bg=UI_BG, fg=UI_TEXT).pack(anchor="w", padx=18, pady=(14, 0))
+            tk.Label(p, text="填 Base URL 与 Key，搜到模型再保存", font=("Microsoft YaHei UI", 8),
+                     bg=UI_BG, fg=UI_MUTED).pack(anchor="w", padx=18, pady=(0, 10))
 
-            tk.Label(p, text="Base URL（如 https://api.deepseek.com/v1）", font=("宋体", 9)).pack(anchor="w", padx=20)
+            card = tk.Frame(p, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
+            card.pack(fill=tk.X, padx=18)
+
+            tk.Label(card, text="Base URL（如 https://api.deepseek.com/v1）",
+                     font=("Microsoft YaHei UI", 8), bg=UI_CARD, fg=UI_MUTED).pack(anchor="w", padx=12, pady=(10, 0))
             url_var = tk.StringVar(value=cfg.get("base_url", ""))
-            tk.Entry(p, textvariable=url_var, font=("宋体", 10), width=50).pack(padx=20, pady=2)
+            tk.Entry(card, textvariable=url_var, font=FONT_UI_S, bg=UI_BG, fg=UI_TEXT, relief="flat",
+                     bd=0, highlightthickness=1, highlightbackground=UI_LINE,
+                     highlightcolor=UI_ACCENT).pack(fill=tk.X, padx=12, pady=(2, 8))
 
-            tk.Label(p, text="API Key", font=("宋体", 9)).pack(anchor="w", padx=20)
+            tk.Label(card, text="API Key", font=("Microsoft YaHei UI", 8), bg=UI_CARD,
+                     fg=UI_MUTED).pack(anchor="w", padx=12)
             key_var = tk.StringVar(value=cfg.get("api_key", ""))
-            tk.Entry(p, textvariable=key_var, font=("宋体", 10), width=50, show="*").pack(padx=20, pady=2)
+            tk.Entry(card, textvariable=key_var, font=FONT_UI_S, bg=UI_BG, fg=UI_TEXT, relief="flat",
+                     bd=0, show="*", highlightthickness=1, highlightbackground=UI_LINE,
+                     highlightcolor=UI_ACCENT).pack(fill=tk.X, padx=12, pady=(2, 8))
 
-            tk.Label(p, text="可用模型版本（搜索后选择）", font=("宋体", 9)).pack(anchor="w", padx=20, pady=(8, 0))
-            model_combo = ttk.Combobox(p, font=("宋体", 10), width=48, state="readonly")
-            model_combo.pack(padx=20, pady=2)
+            tk.Label(card, text="可用模型", font=("Microsoft YaHei UI", 8), bg=UI_CARD,
+                     fg=UI_MUTED).pack(anchor="w", padx=12)
+            model_combo = ttk.Combobox(card, font=FONT_UI_S, state="readonly")
+            model_combo.pack(fill=tk.X, padx=12, pady=(2, 12))
 
-            status_lb = tk.Label(p, text="", font=("宋体", 9), fg="#c62828")
-            status_lb.pack(pady=4)
+            status_lb = tk.Label(p, text="", font=("Microsoft YaHei UI", 8), bg=UI_BG, fg=UI_MUTED)
+            status_lb.pack(pady=6)
 
             def do_search():
-                status_lb.config(text="⏳ 搜索中...", fg="#555")
+                status_lb.config(text="⏳ 搜索中...", fg=UI_MUTED)
                 p.update()
                 try:
                     models = fetch_models_from_backend(url_var.get().strip(), key_var.get().strip())
                     if not models:
-                        status_lb.config(text="⚠️ 未返回任何模型", fg="#e65100")
+                        status_lb.config(text="⚠️ 未返回任何模型", fg="#b45309")
                         return
                     model_combo["values"] = models
                     if cfg.get("model") in models:
                         model_combo.set(cfg["model"])
                     elif models:
                         model_combo.current(0)
-                    status_lb.config(text=f"✅ 找到 {len(models)} 个版本", fg="#2e7d32")
+                    status_lb.config(text=f"✅ 找到 {len(models)} 个版本", fg=UI_OK)
                 except Exception as e:
-                    status_lb.config(text=f"❌ {e}", fg="#c62828")
+                    status_lb.config(text=f"❌ {e}", fg="#b91c1c")
 
             def do_save():
                 m = model_combo.get()
                 if not m:
-                    status_lb.config(text="⚠️ 请先搜索并选择一个模型", fg="#e65100")
+                    status_lb.config(text="⚠️ 请先搜索并选择一个模型", fg="#b45309")
                     return
                 b = self.soul.setdefault("backends", {}).setdefault("cloud", {})
                 b["base_url"] = url_var.get().strip()
@@ -2170,16 +2595,16 @@ class AI_Agent:
                 self.soul["active_backend"] = "cloud"
                 save_json(SOUL_JSON, self.soul)
                 self.backend_var.set("cloud")
-                self._rebuild_backend_radios(self.root.winfo_children()[0])
+                self._rebuild_backend_radios(self._backend_box)
                 self.log("系统", f"✅ 云端已配置：{m}")
                 p.destroy()
 
-            tk.Button(p, text="🔍 搜索可用版本", command=do_search,
-                      bg="#e1f5fe", font=("宋体", 10), width=20).pack(pady=6)
-            tk.Button(p, text="💾 保存并使用", command=do_save,
-                      bg="#c8e6c9", font=("宋体", 10), width=20).pack(pady=2)
+            f = tk.Frame(p, bg=UI_BG); f.pack(pady=(2, 14))
+            self._flat_button(f, "🔍 搜索可用版本", do_search, padx=16, pady=7).pack(side=tk.LEFT, padx=4)
+            self._flat_button(f, "💾 保存并使用", do_save, padx=16, pady=7,
+                              bg=UI_ACCENT, fg="#ffffff").pack(side=tk.LEFT, padx=4)
 
-        self._singleton_window("_win_cloud", "云端模型配置", "520x400", build)
+        self._singleton_window("_win_cloud", "云端模型配置", "560x460", build)
 
     def _singleton_window(self, key, title, geom, builder):
         win = getattr(self, key, None)
@@ -2190,6 +2615,8 @@ class AI_Agent:
             except tk.TclError: pass
             setattr(self, key, None)
         win = tk.Toplevel(self.root); win.title(title); win.geometry(geom); win.transient(self.root)
+        try: win.configure(bg=UI_BG)
+        except Exception: pass
         def _on_close():
             setattr(self, key, None); win.destroy()
         win.protocol("WM_DELETE_WINDOW", _on_close)
@@ -2237,7 +2664,7 @@ class AI_Agent:
             threading.Thread(target=lambda: self.log("系统", "✅ 重载完成。" if self.compile_modelfile() else "❌ 失败。"), daemon=True).start()
         else:
             self.log("系统", "✅ JSON 已重载（无变化）。")
-        self._rebuild_backend_radios(self.root.winfo_children()[0])
+        self._rebuild_backend_radios(self._backend_box)
 
     def handle_cmd(self, cmd):
         parts = cmd.split("：", 1) if "：" in cmd else cmd.split(":", 1)
@@ -2370,4 +2797,5 @@ class AI_Agent:
             self.log("系统", "未知指令。")
 
 if __name__ == "__main__":
+    _enable_dpi()
     root = tk.Tk(); app = AI_Agent(root); root.mainloop()
