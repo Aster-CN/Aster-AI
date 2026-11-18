@@ -1,0 +1,50 @@
+{
+    "backends": {
+        "local": {
+            "base_url": "http://127.0.0.1:11434/v1",
+            "model": "aster",
+            "api_key": "",
+            "note": "本地"
+        },
+        "cloud": {
+            "base_url": "",
+            "model": "",
+            "api_key": "",
+            "note": "云端"
+        }
+    },
+    "active_backend": "cloud",
+    "auto_fallback": true,
+    "local_ready": false,
+    "local_next_ready": false,
+    "local_base_model": "qwen2.5:3b",
+    "emotional_mode": false,
+    "self_learn_mode": false,
+    "deep_think_mode": false,
+    "mods": {
+        "enabled": [],
+        "settings": {}
+    },
+    "custom_commands": {
+        "/诊断": "双体环境自检",
+        "/查看时间": "NTP + 本地时间",
+        "/查看记忆": "查看 JSON 本地记忆",
+        "/记忆库": "JSON + SQL 双层记忆",
+        "/清空记忆": "清空 JSON 记忆（SQL 保留）",
+        "/重载": "重读两个 JSON",
+        "/导出训练集": "导出 training_data.jsonl",
+        "/训练统计": "训练数据条数与分布",
+        "/启用本地": "拉起 Ollama 并编译 aster",
+        "/测试候选": "切到 aster-next 测试",
+        "/晋升候选": "aster-next → aster",
+        "/拒绝候选": "删除 aster-next",
+        "/注销Key": "抹除云端 API Key（保留其他配置）",
+        "/记住JSON：内容": "写入 JSON 记忆",
+        "/删除JSON：关键词": "删除 JSON 记忆",
+        "/记住SQL：内容": "写入 SQL 记忆",
+        "/删除SQL：关键词": "删除 SQL 记忆",
+        "/查看SQL": "查看 SQL 最近 30 条",
+        "/mods": "MOD 管理（启用/停用/重载）",
+        "/帮助": "打开指令面板"
+    }
+}

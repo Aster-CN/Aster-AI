@@ -16,7 +16,7 @@ LOG_MAX_LINES = 100
 LOG_KEEP_LINES = 50
 OLLAMA_BASE = "http://127.0.0.1:11434"
 REQUEST_TIMEOUT = (5, 30)
-APP_VERSION = "1.0.3-beta"
+APP_VERSION = "1.0.5-beta"
 
 DEFAULT_MODELFILE_TEMPLATE = '''FROM {{base_model}}
 SYSTEM """{{persona}}"""
@@ -220,20 +220,38 @@ def get_real_time(): return time.strftime('%Y-%m-%d %H:%M:%S')
 
 def load_json(fp, default):
     def _clone(d): return json.loads(json.dumps(d, ensure_ascii=False))
+    def _read(path):
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        for k, v in default.items():
+            if k not in data: data[k] = _clone(v)
+        return data
     if not os.path.exists(fp):
-        with open(fp, "w", encoding="utf-8") as f: json.dump(default, f, ensure_ascii=False, indent=4)
+        save_json(fp, default)
         return _clone(default)
     try:
-        with open(fp, "r", encoding="utf-8-sig") as f:
-            data = json.load(f)
-            for k, v in default.items():
-                if k not in data: data[k] = _clone(v)
-            return data
-    except:
+        return _read(fp)
+    except Exception:
+        # 坏了先留证据，再尝试 .bak，最后才回默认——绝不静默覆盖灵魂文件
+        try: shutil.copy2(fp, fp + ".corrupt")
+        except Exception: pass
+        if os.path.exists(fp + ".bak"):
+            try: return _read(fp + ".bak")
+            except Exception: pass
         return _clone(default)
 
 def save_json(fp, data):
-    with open(fp, "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False, indent=4)
+    """原子写：先写 .tmp 再替换，并把上一版留成 .bak（崩在写一半也不会毁掉人格）。"""
+    tmp = fp + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=4)
+        f.flush()
+        try: os.fsync(f.fileno())
+        except Exception: pass
+    if os.path.exists(fp):
+        try: shutil.copy2(fp, fp + ".bak")
+        except Exception: pass
+    os.replace(tmp, fp)
 
 def check_port():
     try: return requests.get(OLLAMA_BASE, timeout=2).status_code == 200
@@ -1435,11 +1453,15 @@ class AI_Agent:
     def _update_status(self):
         try:
             be = self.soul.get("active_backend", "cloud")
-            model = (self.soul.get("backends", {}).get(be) or {}).get("model") or "未配置"
+            mode = {"cloud": "☁ 云端", "local": "⌨ 本地", "hybrid": "🧠 混合"}.get(be, "☁ 云端")
+            model = (self.soul.get("backends", {}).get(
+                "local" if be == "hybrid" else be) or {}).get("model") or "未配置"
+            if be == "hybrid":
+                model = f"{model} + 云端辅助"
             local = "已就绪" if self.soul.get("local_ready") else "未生成"
             mods = len(self.mods.records) if getattr(self, "mods", None) else 0
             self._status_left.config(
-                text=(f"{'☁ 云端' if be == 'cloud' else '⌨ 本地'} · {model}"
+                text=(f"{mode} · {model}"
                       f" · 降级{'开' if self.soul.get('auto_fallback') else '关'}"
                       f" · 本地模型{local}"))
             self._status_right.config(
@@ -1486,7 +1508,8 @@ class AI_Agent:
         self._backend_widgets = []
 
         active = self.soul.get("active_backend", "cloud")
-        for name, label in [("cloud", "☁ 云端"), ("local", "⌨ 本地")]:
+        hybrid_ok = self._hybrid_ready()
+        for name, label in [("cloud", "☁ 云端"), ("local", "⌨ 本地"), ("hybrid", "🧠 混合")]:
             on = (name == active)
             rb = tk.Radiobutton(parent, text=label, variable=self.backend_var, value=name,
                                 indicatoron=False, bd=0, relief="flat", font=FONT_UI_S,
@@ -1496,6 +1519,8 @@ class AI_Agent:
                                 selectcolor=UI_ACCENT, activebackground=UI_ACCENT_DK,
                                 activeforeground="#ffffff",
                                 command=lambda n=name: self.switch_backend(n))
+            if name == "hybrid" and not hybrid_ok:
+                rb.configure(fg="#b6bcc7", cursor="arrow")
             rb.pack(side=tk.LEFT, padx=(0, 2))
             self._backend_widgets.append(rb)
 
@@ -1505,7 +1530,65 @@ class AI_Agent:
         lb.pack(side=tk.LEFT, padx=(8, 0))
         self._backend_widgets.append(lb)
 
+    def _hybrid_ready(self):
+        """混合模式 = 本地主讲 + 云端辅助，两边都得在。"""
+        c = self.soul.get("backends", {}).get("cloud", {}) or {}
+        return bool(self.soul.get("local_ready")) and bool(
+            c.get("base_url") and c.get("model") and c.get("api_key"))
+
+    def _local_system(self, system=None):
+        """本地小模型天生爱当客服，调用时额外压一句风格约束。"""
+        return (system or "") + (
+            "\n【本地约束】只回一到两句；不要问「有什么可以帮您」；"
+            "不要以提问结尾；不列步骤；称呼对方「星」。")
+
+    def _needs_cloud(self, ans):
+        """本地答得空、太短、自称不对、客服腔或明显拒答时，才让云端接手。"""
+        a = (ans or "").strip()
+        if len(a) < int(self.soul.get("hybrid_min_chars", 8)):
+            return True
+        if any(w in a for w in ("人工智能", "AI助手", "语言模型", "阿里云", "通义千问", "商业智能")):
+            return True
+        # 客服腔：Aster 的陪伴准则里明确禁止的句式
+        if any(w in a for w in ("有什么可以帮", "需要帮助", "我可以帮助", "很高兴为您",
+                                "希望这对您有帮助", "希望这能帮到", "随时告诉我")):
+            return True
+        return any(w in a for w in ("抱歉", "无法帮助", "作为一个AI", "作为AI"))
+
+    def _local_prompt(self, prompt):
+        """小模型扛不住长上下文：去掉「历史」段，免得它顺着上一轮答。"""
+        return re.sub(r"\n?历史:.*?(?=\n(?:外部资料|用户):|\Z)", "", prompt, count=1, flags=re.S)
+
+    def _hybrid_chat(self, prompt, system=None):
+        """先本地，本地不行再让云端补；云端只做辅助，不当主脑。"""
+        local_err, draft = None, ""
+        try:
+            draft = self.chat_req("local", self._local_prompt(prompt), self._local_system(system))
+        except Exception as e:
+            local_err = e
+        if draft and not self._needs_cloud(draft):
+            return draft, "hybrid·本地"
+        try:
+            hint = f"【本地草稿，可能不完整或不合身份】{draft}\n请按 Aster 的语气重答，保持简短。\n" if draft else ""
+            return self.chat_req("cloud", hint + prompt, system), "hybrid·云端辅助"
+        except Exception as e:
+            if draft:
+                return draft, "hybrid·本地(云端不可用)"
+            return f"混合模式两个大脑都失败：本地 {local_err} / 云端 {e}", "none"
+
     def switch_backend(self, name):
+        if name == "hybrid" and not self._hybrid_ready():
+            miss = []
+            if not self.soul.get("local_ready"):
+                miss.append("本地模型未就绪（先在设置里启用本地）")
+            c = self.soul.get("backends", {}).get("cloud", {}) or {}
+            if not (c.get("base_url") and c.get("model") and c.get("api_key")):
+                miss.append("云端未配置（Base URL / 模型 / Key）")
+            messagebox.showwarning("混合模式需要两个大脑",
+                                   "混合模式是「本地主讲、云端辅助」，缺一不可：\n\n· " + "\n· ".join(miss))
+            self.backend_var.set(self.soul.get("active_backend", "cloud"))
+            self._rebuild_backend_radios(self._backend_box)
+            return
         if name == "local" and not self.soul.get("local_ready", False):
             if not messagebox.askyesno("本地未生成",
                 "本地模型尚未蒸馏生成。\n是否尝试启用现有 aster 模型（如有）？"):
@@ -1658,7 +1741,7 @@ class AI_Agent:
             if k not in ("local", "cloud"):
                 del be[k]
                 changed_soul = True
-        if self.soul.get("active_backend") not in ("local", "cloud"):
+        if self.soul.get("active_backend") not in ("local", "cloud", "hybrid"):
             self.soul["active_backend"] = "cloud"
             changed_soul = True
 
@@ -1773,6 +1856,18 @@ class AI_Agent:
     def init_env(self):
         active = self.soul.get("active_backend", "cloud")
         b = self.soul.get("backends", {}).get(active, {})
+        if active == "hybrid":
+            if self._hybrid_ready():
+                lm = self.soul.get("backends", {}).get("local", {}).get("model", "?")
+                self.log("系统", f"🧠 混合模式：本地 {lm} 主讲，云端只在本地答不好时补位。")
+            else:
+                fallback = "local" if self.soul.get("local_ready") else "cloud"
+                self.soul["active_backend"] = fallback
+                save_json(SOUL_JSON, self.soul)
+                self.backend_var.set(fallback)
+                self.log("系统", f"⚠️ 混合模式需要本地与云端同时就绪，已回退到 {fallback}。")
+                active = fallback
+                b = self.soul.get("backends", {}).get(active, {})
         if active == "cloud" and (not b.get("base_url") or not b.get("api_key")):
             self.log("系统", "⚠️ 云端未配置 Base URL / Key。请到设置 → 搜索云端模型版本 中配置。")
         elif active == "cloud":
@@ -1928,6 +2023,8 @@ class AI_Agent:
 
     def _do_chat(self, prompt, system=None):
         active = self.soul.get("active_backend", "cloud")
+        if active == "hybrid":
+            return self._hybrid_chat(prompt, system)
         if active == "local" and not self.soul.get("local_ready", False):
             active = "cloud"
         backends = list(self.soul.get("backends", {}).keys())
@@ -1945,7 +2042,8 @@ class AI_Agent:
 
     def cloud_learn_async(self, user_text, ai_text):
         active = self.soul.get("active_backend", "cloud")
-        b = self.soul.get("backends", {}).get(active, {})
+        # 混合模式下云端辅助不该停：记忆提炼照样走云端
+        b = self.soul.get("backends", {}).get("cloud" if active == "hybrid" else active, {})
         key = b.get("api_key") or ""
         base = (b.get("base_url") or "").rstrip("/")
         model = b.get("model") or ""
@@ -2035,7 +2133,10 @@ class AI_Agent:
                 self.log(f"AI ({used})", ans)
                 self._push_history(text, ans)
                 self._run_mod_after(text, ans, used)
-                if used != "local":
+                if "云端" not in used and used != "cloud":
+                    # 本地作答：照样存训练对，但不去打扰云端做事实提炼
+                    self._save_training_pair(text, ans, used)
+                else:
                     self._save_training_pair(text, ans, used)
                     self.cloud_learn_async(text, ans)
             self.finish_process(); gc.collect()

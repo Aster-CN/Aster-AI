@@ -289,7 +289,7 @@ class TestNetReadPure(unittest.TestCase):
 
 class TestCoreHelpers(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(core.APP_VERSION, "1.0.3-beta")
+        self.assertEqual(core.APP_VERSION, "1.0.5-beta")
 
     def test_decode_gb18030(self):
         raw = "中文编码".encode("gb18030")

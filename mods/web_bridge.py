@@ -23,6 +23,19 @@ from email.utils import parsedate_to_datetime
 
 import requests
 
+_CACHE = {}
+
+
+def _cached(key, ttl, fn):
+    """同一问题短时间内只打一次网络：省时间，也少惹人限流。"""
+    hit = _CACHE.get(key)
+    now = time.time()
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    val = fn()
+    _CACHE[key] = (now, val)
+    return val
+
 MOD_NAME = "联网桥"
 MOD_VERSION = "0.1.0"
 MOD_DESC = "新闻 / 天气 / 搜索：兼容接口接入，结果直接回给 Aster"
@@ -32,7 +45,7 @@ UA = {
                    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"),
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
 }
-TIMEOUT = (5, 12)
+TIMEOUT = (4, 8)
 
 FEEDS = [
     ("IT之家", "https://www.ithome.com/rss/"),
@@ -129,6 +142,10 @@ def _short_time(pub):
 
 
 def _news(limit=8):
+    return _cached(("news", limit), 300, lambda: _news_raw(limit))
+
+
+def _news_raw(limit=8):
     items = []
     try:
         with ThreadPoolExecutor(max_workers=len(FEEDS)) as pool:
@@ -306,6 +323,10 @@ def _search_reply(text):
 
 
 def _bing(query, limit=5):
+    return _cached(("bing", query, limit), 300, lambda: _bing_raw(query, limit))
+
+
+def _bing_raw(query, limit=5):
     r = requests.get("https://cn.bing.com/search",
                      params={"q": query, "setlang": "zh-CN", "mkt": "zh-CN"},
                      headers=UA, timeout=TIMEOUT)
