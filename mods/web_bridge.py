@@ -244,7 +244,7 @@ def _weather(text):
 
     def desc():
         try:
-            raw_desc = cur["weatherDesc"][0]["value"]
+            raw_desc = cur["weatherDesc"][0]["value"].strip()
         except Exception:
             return "—"
         return DESC_ZH.get(raw_desc, raw_desc)
