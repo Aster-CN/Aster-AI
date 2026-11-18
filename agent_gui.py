@@ -1029,8 +1029,9 @@ class ModManager:
                 impl = {h for h in MOD_HOOKS if callable(getattr(module, h, None))}
             else:
                 try:
-                    src = open(os.path.join(self.dir, mid, "main.py"),
-                               encoding="utf-8", errors="ignore").read()
+                    with open(os.path.join(self.dir, mid, "main.py"),
+                              encoding="utf-8", errors="ignore") as srcf:
+                        src = srcf.read()
                 except OSError:
                     src = ""
                 impl = {h for h in MOD_HOOKS if re.search(rf"^def\s+{h}\s*\(", src, re.M)}
