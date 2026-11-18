@@ -42,6 +42,8 @@ def main():
     print("load net_read:", ok, err)
     print("hooks:", app.mods.records.get("net_read", {}).get("hooks"))
     print("commands:", sorted(app.mods.commands()))
+    print("early reply:", app.mods.try_early_reply("你好"))
+    print("compat:", [(r["id"], r["ok"]) for r in app.mods.check_compat()])
     app.mods.unload("net_read")
     pump(root, 5)
 

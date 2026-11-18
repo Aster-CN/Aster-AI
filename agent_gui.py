@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import scrolledtext, messagebox, simpledialog, ttk
 import requests, re, os, sys, threading, subprocess, base64, time, ntplib, json, ctypes, string, concurrent.futures
-import sqlite3, shutil, socket, ipaddress, importlib.util, urllib.parse, traceback
+import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback
 import numpy as np, gc
 
 # ================= 配置区 =================
@@ -287,11 +287,19 @@ def start_and_wait(log):
         if check_port(): return True
     return False
 
-# ================= MOD 层（实验，v1.0.3） =================
+# ================= MOD 层（实验，v1.0.3+） =================
 # 设计原则：主体永远是 1 个 Python；MOD 只住在 mods/ 目录里，不往主体里塞插件代码。
-# 加载顺序：scan（只读 manifest，不执行代码）→ 校验 → load（导入 main.py + setup）→ 钩子。
-# 权限是"能力隔离"不是沙箱：MOD 仍是本机 Python 代码，只装自己看过的 MOD。
-MOD_API = 1
+# 加载顺序：scan（不执行代码）→ 归一化与校验 → load（导入 + setup）→ 钩子。
+#
+# 兼容策略（这一版的重点：换主体不许把旧 MOD 搞挂）：
+#   1. 目录型 MOD：mods/<id>/manifest.json + main.py（当前接口，api=2）；
+#   2. 单文件 MOD：mods/xxx.py + handle_command(text)（v1.0.2 本地自建插件，自动适配）；
+#   3. 钩子签名容错：少写 ctx、只写 text 也能调起来，按位置从右往左取；
+#   4. 返回值归一化：str / list / dict / None 都收，不因返回值格式炸掉；
+#   5. 清单写法容错：api 写成 "2"、permissions 写成字符串、旧权限别名都能认；
+#   6. api 1 仍可用（只提示，不拒绝），api 高于主体才拒绝。
+MOD_API = 2
+MOD_API_MIN = 1
 MOD_HOOK_TIMEOUT = 20
 MOD_COMMAND_TIMEOUT = 90
 MOD_PERMISSIONS = {
@@ -300,6 +308,20 @@ MOD_PERMISSIONS = {
     "memory": "记忆：只读访问 JSON 记忆与 SQL 事实",
 }
 MOD_HOOKS = ("on_start", "before_prompt", "after_reply", "command", "on_stop")
+# 每个钩子按顺序要喂的参数；MOD 少写几个就自动只喂后几个
+_HOOK_ARGS = {
+    "setup": ("ctx",),
+    "on_start": ("ctx",),
+    "before_prompt": ("ctx", "text"),
+    "after_reply": ("ctx", "user", "ai", "backend"),
+    "command": ("ctx", "name", "arg"),
+    "on_stop": ("ctx",),
+}
+_PERM_ALIASES = {
+    "network": "net", "http": "net", "web": "net", "internet": "net",
+    "file": "fs", "files": "fs", "fileio": "fs", "disk": "fs",
+    "mem": "memory", "memory_read": "memory",
+}
 _DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                "(KHTML, like Gecko) Chrome/124.0 Safari/537.36 AsterAI/" + APP_VERSION)
 
@@ -476,16 +498,28 @@ class ModContext:
     """交给 MOD 的唯一入口：只有 manifest 声明的权限才拿得到对应能力。"""
 
     def __init__(self, mid, mod_dir, data_dir, settings, permissions, log,
-                 memory_getter, db_path):
+                 memory_getter, db_path, legacy=False, notes=None):
         self.id = mid
         self.dir = mod_dir
         self.data_dir = data_dir
         self.settings = dict(settings or {})
         self.permissions = tuple(permissions or ())
+        self.api = MOD_API
+        self.host = {"name": "Aster AI", "version": APP_VERSION, "api": MOD_API,
+                     "api_min": MOD_API_MIN}
+        self.legacy = bool(legacy)
+        self.notes = list(notes or [])
         self._log = log
         self._memory_getter = memory_getter
         self._db_path = db_path
         self._caps = {}
+
+    def supports(self, cap):
+        """MOD 用它做特性探测：ctx.supports("net") / ctx.supports("net.post")。"""
+        key = str(cap or "").lower()
+        if key in MOD_PERMISSIONS:
+            return key in self.permissions
+        return key.split(".")[0] in self.permissions
 
     def _cap(self, name, maker):
         if name not in self.permissions:
@@ -511,6 +545,66 @@ class ModContext:
             self._log(f"MOD/{self.id}", f"[{tag}] {msg}")
         except Exception:
             pass
+
+
+# ---------------- 兼容辅助 ----------------
+
+def _as_list(value):
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        return list(value)
+    if isinstance(value, str):
+        return [s.strip() for s in value.replace("，", ",").split(",") if s.strip()]
+    return [value]
+
+
+def _as_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_result(res):
+    """MOD 的返回值什么都可能：统一成 dict 或 None。"""
+    if res is None or res is False:
+        return None
+    if isinstance(res, dict):
+        return res
+    if isinstance(res, str):
+        return {"context": res} if res.strip() else None
+    if isinstance(res, (list, tuple)):
+        parts = [str(x).strip() for x in res if x is not None and str(x).strip()]
+        return {"context": "\n".join(parts)} if parts else None
+    if res is True:
+        return {}
+    return {"context": str(res)}
+
+
+def _hook_arity(fn):
+    """返回钩子能接收的位置参数个数；-1 表示有 *args；None 表示看不出来。"""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return None
+    count = 0
+    for p in sig.parameters.values():
+        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD):
+            count += 1
+        elif p.kind == p.VAR_POSITIONAL:
+            return -1
+    return count
+
+
+def _adapt_args(fn, args):
+    """按钩子真实签名裁参数：少写 ctx 的老写法，只喂最后几个。"""
+    arity = _hook_arity(fn)
+    if arity is None or arity < 0:
+        return tuple(args)
+    if arity == 0:
+        return ()
+    return tuple(args[-arity:]) if arity < len(args) else tuple(args)
 
 
 class ModManager:
@@ -571,6 +665,12 @@ class ModManager:
             merged.update(over)
         return merged
 
+    def _data_dir(self, mid, man):
+        if man.get("legacy"):
+            # 单文件插件没有自己的目录，数据放 mods/.data/<id>
+            return os.path.join(self.dir, ".data", mid)
+        return os.path.join(self.dir, mid, "data")
+
     # ---------- 发现与校验 ----------
     def scan(self):
         self._ensure_dir()
@@ -581,64 +681,106 @@ class ModManager:
             self.last_errors["__dir__"] = f"mods 目录不可读：{e}"
             return found
         for name in names:
-            mdir = os.path.join(self.dir, name)
-            if name.startswith((".", "_")) or not os.path.isdir(mdir):
+            if name.startswith((".", "_")):
                 continue
-            mf = os.path.join(mdir, "manifest.json")
-            if not os.path.exists(mf):
-                continue
-            try:
-                with open(mf, "r", encoding="utf-8-sig") as f:
-                    man = json.load(f)
-            except Exception as e:
-                self.last_errors[name] = f"manifest.json 解析失败：{e}"
-                continue
-            ok, err = self._validate(name, man)
-            if not ok:
-                self.last_errors[name] = err
-                continue
-            self.last_errors.pop(name, None)
-            found[name] = man
+            full = os.path.join(self.dir, name)
+            if os.path.isdir(full):
+                mf = os.path.join(full, "manifest.json")
+                if not os.path.exists(mf):
+                    continue
+                try:
+                    with open(mf, "r", encoding="utf-8-sig") as f:
+                        raw = json.load(f)
+                except Exception as e:
+                    self.last_errors[name] = f"manifest.json 解析失败：{e}"
+                    continue
+                try:
+                    man = self._prepare_manifest(name, raw)
+                except ValueError as e:
+                    self.last_errors[name] = str(e)
+                    continue
+                if not os.path.exists(os.path.join(full, "main.py")):
+                    self.last_errors[name] = "缺少 main.py"
+                    continue
+                self.last_errors.pop(name, None)
+                found[name] = man
+            elif name.endswith(".py"):
+                mid = name[:-3]
+                if not re.match(r"^[a-z0-9_]{2,32}$", mid):
+                    self.last_errors[mid] = "单文件插件名需为小写字母/数字/下划线（2-32 位）"
+                    continue
+                self.last_errors.pop(mid, None)
+                found[mid] = {
+                    "id": mid, "name": mid, "version": "legacy", "api": MOD_API,
+                    "description": "旧接口单文件插件（handle_command）",
+                    "permissions": [], "hooks": ["legacy_reply"], "commands": {},
+                    "settings": {}, "legacy": True, "path": full,
+                    "notes": ["旧接口：不走 manifest、不走能力隔离"],
+                }
         return found
 
-    def _validate(self, name, man):
-        if not isinstance(man, dict):
-            return False, "manifest 不是 JSON 对象"
-        mid = str(man.get("id") or "")
+    def _prepare_manifest(self, name, raw):
+        """把各种写法归一成同一个形状；不行就抛 ValueError（带原因）。"""
+        if not isinstance(raw, dict):
+            raise ValueError("manifest 不是 JSON 对象")
+        man = dict(raw)
+        mid = str(man.get("id") or name)
         if not re.match(r"^[a-z0-9_]{2,32}$", mid):
-            return False, f"id 非法：{mid!r}（小写字母/数字/下划线，2-32 位）"
+            raise ValueError(f"id 非法：{mid!r}（小写字母/数字/下划线，2-32 位）")
         if mid != name:
-            return False, f"id 与目录名不一致：{mid} != {name}"
-        if man.get("api") != MOD_API:
-            return False, f"API 不匹配：需要 {MOD_API}，实际 {man.get('api')!r}"
-        perms = man.get("permissions") or []
-        if not isinstance(perms, list):
-            return False, "permissions 必须是数组"
-        bad = [p for p in perms if p not in MOD_PERMISSIONS]
+            raise ValueError(f"id 与目录名不一致：{mid} != {name}")
+        api = _as_int(man.get("api", MOD_API))
+        if api is None:
+            raise ValueError(f"api 不是数字：{man.get('api')!r}")
+        if api > MOD_API:
+            raise ValueError(f"API 版本过高：{api} > 主体支持的 {MOD_API}，请升级主体")
+        if api < MOD_API_MIN:
+            raise ValueError(f"API 版本过低：{api} < 主体最低支持的 {MOD_API_MIN}")
+        notes = []
+        if api < MOD_API:
+            notes.append(f"api {api} 偏旧，建议改成 {MOD_API}（旧写法仍可用）")
+        perms = []
+        for p in _as_list(man.get("permissions")):
+            key = str(p).strip().lower()
+            if key in _PERM_ALIASES:
+                notes.append(f"权限 {p!r} 是旧写法，等价于 {_PERM_ALIASES[key]!r}")
+                key = _PERM_ALIASES[key]
+            if key not in MOD_PERMISSIONS:
+                raise ValueError(f"未知权限：{p!r}（可用：{', '.join(MOD_PERMISSIONS)}）")
+            if key not in perms:
+                perms.append(key)
+        hooks = [str(h).strip() for h in _as_list(man.get("hooks"))]
+        bad = [h for h in hooks if h not in MOD_HOOKS]
         if bad:
-            return False, f"未知权限：{bad}（可用：{list(MOD_PERMISSIONS)}）"
-        hooks = man.get("hooks") or []
-        if not isinstance(hooks, list):
-            return False, "hooks 必须是数组"
-        badh = [h for h in hooks if h not in MOD_HOOKS]
-        if badh:
-            return False, f"未知钩子：{badh}"
+            raise ValueError(f"未知钩子：{bad}（可用：{', '.join(MOD_HOOKS)}）")
         cmds = man.get("commands") or {}
+        if isinstance(cmds, (list, tuple)):
+            cmds = {str(c): "" for c in cmds}
         if not isinstance(cmds, dict):
-            return False, "commands 必须是对象"
-        if not os.path.exists(os.path.join(self.dir, name, "main.py")):
-            return False, "缺少 main.py"
-        return True, ""
+            raise ValueError("commands 必须是对象或数组")
+        man.update({
+            "id": mid, "api": api, "permissions": perms, "hooks": hooks,
+            "commands": {str(k): str(v) for k, v in cmds.items()},
+            "settings": man.get("settings") if isinstance(man.get("settings"), dict) else {},
+            "notes": notes,
+        })
+        man.setdefault("name", mid)
+        man.setdefault("version", "?")
+        man.setdefault("description", "")
+        return man
 
     # ---------- 加载 ----------
     def _call(self, mid, fn, *args, timeout=None, **kwargs):
+        args = _adapt_args(fn, args)
         box = {}
+
         def runner():
             try:
                 box["r"] = fn(*args, **kwargs)
             except BaseException as e:  # MOD 里的任何异常都不许炸主体
                 box["e"] = e
                 box["tb"] = traceback.format_exc()[-600:]
+
         t = threading.Thread(target=runner, daemon=True, name=f"mod-{mid}")
         t.start()
         t.join(timeout or MOD_HOOK_TIMEOUT)
@@ -646,8 +788,12 @@ class ModManager:
             self._log(f"MOD/{mid}", "⚠️ 钩子超时，已放弃本次结果")
             return None
         if "e" in box:
-            self._log(f"MOD/{mid}", f"⚠️ 钩子异常：{type(box['e']).__name__}: {box['e']}")
-            file_log(f"MOD/{mid}", f"traceback: {box.get('tb','')}")
+            err = box["e"]
+            hint = ""
+            if isinstance(err, TypeError) and "positional argument" in str(err):
+                hint = "（钩子参数个数不匹配，检查函数签名）"
+            self._log(f"MOD/{mid}", f"⚠️ 钩子异常：{type(err).__name__}: {err}{hint}")
+            file_log(f"MOD/{mid}", f"traceback: {box.get('tb', '')}")
             return None
         return box.get("r")
 
@@ -663,13 +809,16 @@ class ModManager:
         man = manifest if isinstance(manifest, dict) else self.scan().get(mid)
         if not man:
             return False, self.last_errors.get(mid, "未找到该 MOD")
-        mdir = os.path.join(self.dir, mid)
-        ctx = ModContext(mid, mdir, os.path.join(mdir, "data"),
+        legacy = bool(man.get("legacy"))
+        mdir = os.path.dirname(man.get("path") or "") if legacy else os.path.join(self.dir, mid)
+        src = man.get("path") if legacy else os.path.join(mdir, "main.py")
+        ctx = ModContext(mid, mdir, self._data_dir(mid, man),
                          self.settings_for(mid, man), man.get("permissions") or [],
-                         self.log, self.memory_getter, self.db_path)
+                         self.log, self.memory_getter, self.db_path,
+                         legacy=legacy, notes=man.get("notes") or [])
         modname = f"aster_mod_{mid}"
         try:
-            spec = importlib.util.spec_from_file_location(modname, os.path.join(mdir, "main.py"))
+            spec = importlib.util.spec_from_file_location(modname, src)
             module = importlib.util.module_from_spec(spec)
             sys.modules[modname] = module
             spec.loader.exec_module(module)
@@ -678,21 +827,42 @@ class ModManager:
             self._log(f"MOD/{mid}", f"⚠️ 导入失败：{e}")
             file_log(f"MOD/{mid}", f"import traceback: {traceback.format_exc()[-600:]}")
             return False, f"导入失败：{e}"
-        declared = getattr(module, "MOD", None)
-        if not isinstance(declared, dict):
-            sys.modules.pop(modname, None)
-            return False, "main.py 缺少 MOD 声明"
-        setup = getattr(module, "setup", None)
-        if callable(setup):
-            if self._call(mid, setup, ctx, timeout=MOD_HOOK_TIMEOUT) is False:
+
+        if legacy:
+            if not callable(getattr(module, "handle_command", None)):
                 sys.modules.pop(modname, None)
-                return False, "setup 返回 False"
-        hooks = man.get("hooks")
-        if not hooks:
-            hooks = [h for h in MOD_HOOKS if callable(getattr(module, h, None))]
+                return False, "旧接口 MOD 需要 handle_command(text) 函数"
+            man["name"] = str(getattr(module, "MOD_NAME", "") or mid)
+            man["version"] = str(getattr(module, "MOD_VERSION", "") or "legacy")
+            man["description"] = str(getattr(module, "MOD_DESC", "") or man["description"])
+            desc_fn = getattr(module, "get_description", None)
+            if callable(desc_fn):
+                got = self._call(mid, desc_fn, timeout=5)
+                if isinstance(got, str) and got.strip():
+                    man["description"] = got.strip()
+            on_load = getattr(module, "on_load", None)
+            if callable(on_load):
+                self._call(mid, on_load, timeout=10)
+            hooks = ("legacy_reply",)
+        else:
+            declared = getattr(module, "MOD", None)
+            if declared is not None and not isinstance(declared, dict):
+                sys.modules.pop(modname, None)
+                return False, "main.py 的 MOD 声明必须是 dict"
+            setup = getattr(module, "setup", None)
+            if callable(setup):
+                if self._call(mid, setup, ctx, timeout=MOD_HOOK_TIMEOUT) is False:
+                    sys.modules.pop(modname, None)
+                    return False, "setup 返回 False"
+            hooks = man.get("hooks") or [h for h in MOD_HOOKS
+                                         if callable(getattr(module, h, None))]
+
         self.records[mid] = {"id": mid, "manifest": man, "module": module,
-                             "ctx": ctx, "hooks": tuple(hooks)}
-        self._log(f"MOD/{mid}", f"✅ 已加载 {man.get('name','')} v{man.get('version','?')}")
+                             "ctx": ctx, "hooks": tuple(hooks), "legacy": legacy}
+        tag = "（旧接口）" if legacy else ""
+        self._log(f"MOD/{mid}", f"✅ 已加载 {man.get('name', '')} v{man.get('version', '?')}{tag}")
+        for note in (man.get("notes") or []):
+            self._log(f"MOD/{mid}", f"ℹ️ {note}")
         return True, ""
 
     def unload(self, mid):
@@ -713,6 +883,23 @@ class ModManager:
         self.set_enabled(mid, False)
         self.unload(mid)
 
+    def bootstrap(self):
+        """旧单文件插件（mods/*.py）第一次升级时自动纳入启用列表，只做一次。"""
+        cfg = self._mods_cfg()
+        if cfg.get("legacy_adopted"):
+            return []
+        legacy = [mid for mid, man in self.scan().items() if man.get("legacy")]
+        if legacy:
+            ids = list(cfg["enabled"])
+            for mid in legacy:
+                if mid not in ids:
+                    ids.append(mid)
+            cfg["enabled"] = ids
+            self._log("MOD", f"🧩 已接管 {len(legacy)} 个旧接口插件：{', '.join(legacy)}")
+        cfg["legacy_adopted"] = True
+        save_json(self.soul_path, self.soul)
+        return legacy
+
     def reload_all(self):
         for mid in list(self.records):
             self.unload(mid)
@@ -726,6 +913,12 @@ class ModManager:
         return loaded, failed
 
     # ---------- 钩子 ----------
+    def _hook_args(self, hook, rec, kwargs):
+        args = []
+        for name in _HOOK_ARGS.get(hook, ("ctx",)):
+            args.append(rec["ctx"] if name == "ctx" else kwargs.get(name))
+        return args
+
     def run_hook(self, hook, **kwargs):
         out = []
         for mid, rec in list(self.records.items()):
@@ -735,10 +928,27 @@ class ModManager:
             if not callable(fn):
                 continue
             limit = MOD_COMMAND_TIMEOUT if hook == "command" else MOD_HOOK_TIMEOUT
-            res = self._call(mid, fn, rec["ctx"], timeout=limit, **kwargs)
+            res = self._call(mid, fn, *self._hook_args(hook, rec, kwargs), timeout=limit)
+            res = _normalize_result(res)
             if res is not None:
                 out.append((mid, res))
         return out
+
+    def try_early_reply(self, text):
+        """旧接口插件的 handle_command(text)：返回字符串就当作最终回复。"""
+        for mid, rec in list(self.records.items()):
+            if not rec.get("legacy") or not self.is_enabled(mid):
+                continue
+            fn = getattr(rec["module"], "handle_command", None)
+            if not callable(fn):
+                continue
+            res = _normalize_result(self._call(mid, fn, text, timeout=MOD_COMMAND_TIMEOUT))
+            if not res:
+                continue
+            reply = str(res.get("reply") or res.get("context") or "").strip()
+            if reply:
+                return mid, reply
+        return None
 
     def commands(self):
         out = {}
@@ -763,15 +973,18 @@ class ModManager:
         fn = getattr(rec["module"], "command", None)
         if not callable(fn):
             return {"error": f"{mid} 没有实现 command 钩子"}
-        return self._call(mid, fn, rec["ctx"], name, arg, timeout=MOD_COMMAND_TIMEOUT)
+        res = self._call(mid, fn, rec["ctx"], name, arg, timeout=MOD_COMMAND_TIMEOUT)
+        return _normalize_result(res)
 
+    # ---------- 状态与自检 ----------
     def status(self):
         found = self.scan()
+        ids = sorted((set(found) | set(self.records) | set(self.last_errors)) - {"__dir__"})
         rows = []
-        for mid in sorted(set(found) | set(self.records) | set(self.last_errors)):
-            if mid == "__dir__":
-                continue
-            man = found.get(mid) or (self.records.get(mid, {}).get("manifest") or {})
+        for mid in ids:
+            # 已加载的 MOD 用运行时清单（旧接口的 MOD_NAME/VERSION 在加载时才补上）
+            man = (self.records.get(mid, {}).get("manifest")
+                   or found.get(mid) or {})
             rows.append({
                 "id": mid,
                 "name": man.get("name", ""),
@@ -779,10 +992,62 @@ class ModManager:
                 "description": man.get("description", ""),
                 "permissions": man.get("permissions") or [],
                 "commands": list((man.get("commands") or {}).keys()),
+                "legacy": bool(man.get("legacy")),
+                "notes": man.get("notes") or [],
                 "enabled": self.is_enabled(mid),
                 "loaded": mid in self.records,
                 "error": self.last_errors.get(mid, ""),
             })
+        return rows
+
+    def check_compat(self):
+        """逐个 MOD 做静态/已加载检查，返回能直接给人看的问题清单。"""
+        found = self.scan()
+        rows = []
+        for mid in sorted(set(found) | set(self.last_errors) - {"__dir__"}):
+            if mid == "__dir__":
+                continue
+            man = found.get(mid)
+            if not man:
+                rows.append({"id": mid, "kind": "无法加载",
+                             "issues": [self.last_errors.get(mid, "未知原因")],
+                             "notes": [], "ok": False})
+                continue
+            rec = self.records.get(mid)
+            man = rec["manifest"] if rec else man
+            notes = list(man.get("notes") or [])
+            issues = []
+            if man.get("legacy"):
+                module = rec["module"] if rec else None
+                if module is not None and not callable(getattr(module, "handle_command", None)):
+                    issues.append("缺少 handle_command(text)")
+                rows.append({"id": mid, "kind": "旧接口单文件",
+                             "issues": issues, "notes": notes, "ok": not issues})
+                continue
+            module = rec["module"] if rec else None
+            if module is not None:
+                impl = {h for h in MOD_HOOKS if callable(getattr(module, h, None))}
+            else:
+                try:
+                    src = open(os.path.join(self.dir, mid, "main.py"),
+                               encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    src = ""
+                impl = {h for h in MOD_HOOKS if re.search(rf"^def\s+{h}\s*\(", src, re.M)}
+            declared = set(man.get("hooks") or [])
+            if declared:
+                missing = sorted(declared - impl)
+                if missing:
+                    issues.append(f"声明了但没实现：{', '.join(missing)}")
+                extra = sorted(impl - declared)
+                if extra:
+                    issues.append(f"实现了但没声明（不会执行）：{', '.join(extra)}")
+            elif impl:
+                issues.append(f"未声明 hooks，将按代码自动启用：{', '.join(sorted(impl))}")
+            else:
+                issues.append("没有任何钩子，加载后也不会被调用")
+            rows.append({"id": mid, "kind": "目录型", "issues": issues,
+                         "notes": notes, "ok": not issues})
         return rows
 
 class AI_Agent:
@@ -853,6 +1118,7 @@ class AI_Agent:
         self.mods = ModManager(self.soul, self.mod_log, base_dir=MODS_DIR,
                                soul_path=SOUL_JSON, db_path=CLOUD_DB,
                                memory_getter=lambda: self.memory)
+        self.mods.bootstrap()   # 旧的 mods/*.py 插件第一次升级时自动接管
         loaded, failed = self.mods.reload_all()
         if loaded:
             self.mod_log("MOD", f"🧩 已加载 {len(loaded)} 个：{', '.join(loaded)}")
@@ -1364,6 +1630,14 @@ class AI_Agent:
                 self.log("AI (Aster)", "我仍是 Aster，不过可以陪你玩这个设定。你想让我扮演什么？")
                 self.finish_process(); return
 
+            # 旧接口插件（mods/*.py 的 handle_command）可以整段接管这次回复
+            early = self.mods.try_early_reply(text)
+            if early:
+                mid, reply = early
+                self.log(f"AI (mod:{mid})", reply)
+                self._push_history(text, reply)
+                self.finish_process(); return
+
             t = get_real_time()
             mem = self.retrieve_all(text)
             rd = self.memory.get("recent_dialogs", [])[-2:]
@@ -1741,11 +2015,14 @@ class AI_Agent:
                 state = "已加载" if r.get("loaded") else "未加载"
                 if r.get("enabled") and not r.get("loaded"):
                     state = "启用但加载失败"
-                text = (f"{r.get('name') or r.get('id')} v{r.get('version') or '?'}\n"
+                text = (f"{r.get('name') or r.get('id')} v{r.get('version') or '?'}"
+                        f"{'（旧接口单文件）' if r.get('legacy') else ''}\n"
                         f"{r.get('description') or ''}\n"
                         f"权限：{perm} | 命令：{cmds} | 状态：{state}")
                 if r.get("error"):
                     text += f"\n错误：{r['error']}"
+                for note in (r.get("notes") or []):
+                    text += f"\nℹ️ {note}"
                 info.config(text=text)
 
             def refresh():
@@ -1753,7 +2030,7 @@ class AI_Agent:
                 rows = self.mods.status()
                 cache["rows"] = {r["id"]: r for r in rows}
                 if not rows:
-                    lb.insert(tk.END, "（mods 目录为空，或没有合法的 manifest.json）")
+                    lb.insert(tk.END, "（mods 目录为空：既没有 <id>/manifest.json，也没有旧式 *.py 插件）")
                 for r in rows:
                     if r["enabled"] and r["loaded"]:
                         mark = "🟢"
@@ -1762,7 +2039,8 @@ class AI_Agent:
                     else:
                         mark = "⚪"
                     err = f"  ⚠️ {r['error']}" if r["error"] else ""
-                    lb.insert(tk.END, f"{mark} {r['id']}  {r['name']} v{r['version']}{err}")
+                    tag = "（旧接口）" if r.get("legacy") else ""
+                    lb.insert(tk.END, f"{mark} {r['id']}  {r['name']} v{r['version']}{tag}{err}")
                 show_info()
 
             def selected():
@@ -1805,12 +2083,29 @@ class AI_Agent:
             def readme():
                 messagebox.showinfo(
                     "MOD 说明",
-                    "1. 每个 MOD 是 mods/<id>/ 目录，含 manifest.json 与 main.py；\n"
-                    "2. manifest 的 permissions 只能是 net / fs / memory，未声明的能力调不到；\n"
-                    "3. 钩子：setup / on_start / before_prompt / after_reply / command / on_stop；\n"
-                    "4. MOD 在本机进程里跑 Python，权限是能力隔离，不是沙箱；\n"
-                    "5. 启用状态写在 aster_soul.json 的 mods.enabled，关掉即不加载。\n\n"
+                    "1. 目录型：mods/<id>/ 里放 manifest.json + main.py（当前接口 api=2）；\n"
+                    "2. 单文件：mods/xxx.py 只要实现 handle_command(text)，旧插件自动适配；\n"
+                    "3. manifest 的 permissions 只能是 net / fs / memory，未声明的能力调不到；\n"
+                    "4. 钩子：setup / on_start / before_prompt / after_reply / command / on_stop；\n"
+                    "5. MOD 在本机进程里跑 Python，权限是能力隔离，不是沙箱；\n"
+                    "6. 启用状态写在 aster_soul.json 的 mods.enabled，关掉即不加载。\n\n"
                     "详见 docs/mod.md。", parent=p)
+
+            def compat():
+                rows = self.mods.check_compat()
+                if not rows:
+                    messagebox.showinfo("兼容自检", "mods 目录里没有 MOD。", parent=p)
+                    return
+                lines = []
+                for r in rows:
+                    head = f"{'✅' if r['ok'] else '⚠️'} {r['id']}（{r['kind']}）"
+                    lines.append(head)
+                    for issue in r["issues"]:
+                        lines.append(f"    - {issue}")
+                    for note in (r.get("notes") or []):
+                        lines.append(f"    · {note}")
+                messagebox.showinfo("兼容自检", "\n".join(lines)[:3000], parent=p)
+                self.mod_log("MOD", f"🧪 兼容自检：{len(rows)} 个 MOD，{sum(1 for r in rows if not r['ok'])} 个有问题")
 
             lb.bind("<<ListboxSelect>>", show_info)
             lb.bind("<Double-Button-1>", lambda e: toggle())
@@ -1818,6 +2113,7 @@ class AI_Agent:
             tk.Button(f, text="启用/停用", command=toggle, bg="#c8e6c9").pack(side=tk.LEFT, padx=3)
             tk.Button(f, text="重载", command=reload_one, bg="#e3f2fd").pack(side=tk.LEFT, padx=3)
             tk.Button(f, text="打开目录", command=open_dir, bg="#e0e0e0").pack(side=tk.LEFT, padx=3)
+            tk.Button(f, text="兼容自检", command=compat, bg="#ffe0b2").pack(side=tk.LEFT, padx=3)
             tk.Button(f, text="说明", command=readme, bg="#fff9c4").pack(side=tk.LEFT, padx=3)
             tk.Button(f, text="刷新", command=refresh, bg="#f5f5f5").pack(side=tk.LEFT, padx=3)
             refresh()

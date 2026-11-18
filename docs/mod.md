@@ -29,7 +29,7 @@ mods/
   "id": "net_read",
   "name": "联网读取",
   "version": "0.1.0",
-  "api": 1,
+  "api": 2,
   "description": "一句话说明这个 MOD 干什么",
   "permissions": ["net"],
   "hooks": ["on_start", "before_prompt", "command", "on_stop"],
@@ -43,7 +43,7 @@ mods/
 | `id` | 是 | `[a-z0-9_]{2,32}`，必须和目录名一致 |
 | `name` | 否 | 面板里显示的名字 |
 | `version` | 否 | MOD 自己的版本号 |
-| `api` | 是 | 必须等于主体现行 `MOD_API`（v1.0.3 为 `1`），不匹配直接拒绝加载 |
+| `api` | 是 | MOD 接口版本，当前 `2`，最低兼容 `1`；高于主体直接拒绝加载（见下节） |
 | `description` | 否 | 面板详情里展示 |
 | `permissions` | 是 | 只能是 `net` / `fs` / `memory`，出现别的值整个 MOD 拒绝加载 |
 | `hooks` | 否 | 声明要用哪些钩子；省略则自动探测 `main.py` 里存在的函数 |
@@ -75,6 +75,71 @@ mods/
 
 钩子在独立线程里执行，**统一 20 秒超时**（`command` 90 秒）；抛异常或超时只写进 `agent.log`，正文回复照常进行。
 
+## 接口兼容（换主体不许把旧 MOD 搞挂）
+
+MOD 是生态，主体是会升级的那一方。所以加载器在**调用侧**做兼容，而不是要求 MOD 跟着改：
+
+### 1. 三种 MOD 都能加载
+
+| 形态 | 位置 | 接口 | 说明 |
+|---|---|---|---|
+| 目录型 | `mods/<id>/manifest.json` + `main.py` | `api=2`（当前） | 权限隔离、钩子齐全 |
+| 目录型（旧） | 同上，`"api": 1` | `api=1` | 照常加载，面板里提示"建议升级"，不拒绝 |
+| 单文件型 | `mods/xxx.py` | `handle_command(text)` | v1.0.2 本地自建插件，自动适配 |
+
+单文件型只要实现 `handle_command(text)`，返回字符串就**整段接管这次回复**（显示为 `AI (mod:xxx)`），返回 `None` 就交给主模型。可选实现：
+
+```python
+MOD_NAME = "联网搜索"          # 面板显示名
+MOD_VERSION = "1.0"
+MOD_DESC = "一句话说明"
+def get_description(): ...     # 覆盖面板详情
+def on_load(): ...             # 加载时调用（0 个参数或 ctx 都行）
+```
+
+第一次升级到带 MOD 系统的主体时，已有的 `mods/*.py` 会被**自动纳入启用列表**（只做一次，记在 `aster_soul.json` 的 `mods.legacy_adopted`）。之后新丢进去的单文件插件默认停用，需要在面板里启用。
+
+### 2. 钩子签名容错
+
+参数按位置从右往左喂，写几个给几个：
+
+| 你写的 | 实际收到 |
+|---|---|
+| `def before_prompt(ctx, text)` | `ctx, text`（推荐） |
+| `def before_prompt(text)` | `text` |
+| `def before_prompt(*args)` | `ctx, text` |
+| `def on_start()` | 无参数 |
+| `def command(name, arg)` | `name, arg` |
+
+参数个数对不上时会在 `agent.log` 里明确写"钩子参数个数不匹配，检查函数签名"，不会静默失败。
+
+### 3. 返回值归一化
+
+`before_prompt` / `command` 返回什么都收：
+
+| 返回 | 处理 |
+|---|---|
+| `{"context": "..."}` | 原样使用 |
+| `"一段文字"` | 当作 `context` |
+| `["第一行", "第二行"]` | 拼成 `context` |
+| `None` / `""` / `False` | 视为"这次不注入" |
+
+### 4. 清单写法容错
+
+旧写法会自动纠正并在面板/自检里提示，不报错：
+
+| 旧写法 | 等价写法 |
+|---|---|
+| `"api": "2"`（字符串） | `"api": 2` |
+| `"permissions": "net"` | `"permissions": ["net"]` |
+| `"permissions": ["network"]` | `["net"]`（另有 `http` / `web` / `file` / `disk` / `mem` 等别名） |
+| `"hooks": "before_prompt"` | `["before_prompt"]` |
+| `"commands": ["/演示"]` | `{"/演示": ""}` |
+
+### 5. 兼容自检
+
+设置 → MOD 管理 → **兼容自检**，一次性列出每个 MOD 的问题：清单不合法、声明了没实现、实现了没声明、旧接口缺 `handle_command`、api 过旧等。建议升级主体后先跑一遍。
+
 ## ctx：MOD 能拿到什么
 
 `ctx` 是加载器递给 MOD 的唯一入口，只有 manifest 声明的权限才拿得到对应能力：
@@ -83,6 +148,9 @@ mods/
 |---|---|---|
 | `ctx.id` / `ctx.dir` / `ctx.data_dir` | — | MOD 自己的 id 与目录 |
 | `ctx.settings` | — | manifest 默认值 + `aster_soul.json` 覆盖值 |
+| `ctx.api` / `ctx.host` | — | 主体接口版本与 `{"name","version","api","api_min"}`，用来做特性探测 |
+| `ctx.supports("net")` / `ctx.supports("net.post")` | — | 判断能力是否可用，避免"用不了的接口直接崩" |
+| `ctx.legacy` | — | 是否走旧单文件接口（单文件插件为 `True`） |
 | `ctx.log(tag, msg)` | — | 写日志，落到 `agent.log`，界面上带 `MOD/<id>` 前缀 |
 | `ctx.net.get(url, timeout=15, headers={}, max_bytes=800000)` | `net` | 只用 http/https；禁内网、本机、链路本地、云元数据地址 |
 | `ctx.net.post(url, data=..., json_body=...)` | `net` | 同上 |
@@ -100,7 +168,7 @@ mods/
   "id": "hello",
   "name": "打招呼",
   "version": "0.1.0",
-  "api": 1,
+  "api": 2,
   "permissions": [],
   "hooks": ["before_prompt", "command"],
   "commands": {"/你好": "回一句问候"}
@@ -132,9 +200,9 @@ def command(ctx, name, arg):
 
 ## 加载流程与失败处理
 
-1. `scan()`：只读 `manifest.json`，**不执行任何代码**，坏的直接记 `last_errors`；
-2. 校验：id / 目录名 / API / 权限白名单 / 钩子白名单 / `main.py` 是否存在；
-3. `load()`：`importlib` 导入 `main.py` → 校验 `MOD` 声明 → 跑 `setup(ctx)`；
+1. `scan()`：只读 `manifest.json`（单文件插件只认文件名），**不执行任何代码**，坏的直接记 `last_errors`；
+2. 归一化与校验：旧写法先纠正，再查 id / 目录名 / api 区间 / 权限白名单 / 钩子白名单 / `main.py` 是否存在；
+3. `load()`：`importlib` 导入 `main.py` → 校验 `MOD` 声明 → 跑 `setup(ctx)`（单文件插件则检查 `handle_command` 并跑 `on_load`）；
 4. 面板里 🟢 已加载 / 🔴 启用但加载失败 / ⚪ 停用，失败原因直接显示在详情里。
 
 任何一个 MOD 失败都只影响它自己：其余 MOD 照常加载，对话照常进行。
@@ -158,4 +226,9 @@ def command(ctx, name, arg):
 
 ## 版本兼容
 
-`api` 是硬门槛。主体升级后如果 `MOD_API` 变了，旧 MOD 会在扫描阶段被标红并说明原因，不会带着不兼容的假设跑起来。
+`api` 是区间而不是等号：`MOD_API_MIN(1) <= api <= MOD_API(2)`。
+
+- `api=2`：当前接口；
+- `api=1`：照常加载，面板提示"偏旧"；
+- `api>2`：主体太老，扫描阶段就拒绝并写清原因——宁可不动，也不带着错误的假设跑；
+- 将来主体升到 `api=3` 时，旧 MOD 仍走同一套"归一化 + 签名容错"路径，尽量不改 MOD 就能继续用。

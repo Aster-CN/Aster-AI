@@ -23,7 +23,7 @@ MOD = {
     "id": "net_read",
     "name": "联网读取",
     "version": "0.1.0",
-    "api": 1,
+    "api": 2,
     "permissions": ["net"],
     "hooks": ["on_start", "before_prompt", "command", "on_stop"],
     "commands": {"/联网": "读取网页并基于正文回答：/联网：URL 你的问题"},

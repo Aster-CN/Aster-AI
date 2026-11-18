@@ -52,6 +52,7 @@ mods/
 ```
 
 - 不装 MOD，文件数不变；删掉 `mods/` 就回到 v1.0.2 的形态；
+- 老插件不用改：`mods/xxx.py` 里只要写了 `handle_command(text)` 就自动适配（第一次升级会自动纳管）；
 - 每个 MOD 必须在 `manifest.json` 里声明 `permissions`：`net`（联网）/ `fs`（写自己的 `data/`）/ `memory`（只读双记忆），**没声明就调不到**；
 - 钩子统一 20 秒超时，单个 MOD 抛异常只写日志，不影响对话；
 - 启用状态写在 `aster_soul.json` 的 `mods.enabled`，关掉即不加载。

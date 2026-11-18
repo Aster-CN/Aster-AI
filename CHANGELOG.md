@@ -13,7 +13,17 @@
 - **六个钩子**：`setup` / `on_start` / `before_prompt` / `after_reply` / `command` / `on_stop`，单个 MOD 抛异常或超时只记日志，不影响对话
 - **联网 MOD `net_read`（实验）**：读取 → 筛选 → 整合 → 输出 的网页流水线，消息里带链接自动生效，也可用 `/联网：URL 问题`（见 `docs/net.md`）
 - **MOD 管理面板**（设置 → MOD 管理）与 `/mods` 指令：启用 / 停用 / 重载 / 打开目录，启用状态写进 `aster_soul.json`
-- **测试**：`tests/test_v103.py`（24 例，全离线）、`tests/smoke_gui.py`（真开窗口冒烟）
+- **测试**：`tests/test_v103.py` + `tests/test_compat.py`（49 例，全离线）、`tests/smoke_gui.py`（真开窗口冒烟）
+
+### 接口兼容（换主体不把旧 MOD 搞挂）
+
+- 支持**旧单文件插件**：`mods/xxx.py` 只要实现 `handle_command(text)`，自动适配成新钩子；返回字符串即接管这次回复，第一次升级时自动纳入启用列表
+- 钩子**签名容错**：`before_prompt(text)` / `before_prompt(ctx, text)` / `*args` / 无参都能调，参数按位置从右往左喂
+- 返回值**归一化**：`str` / `list` / `dict` / `None` 都收，不再因返回值格式失败
+- 清单**写法容错**：`"api": "2"`、`"permissions": "net"`、权限别名 `network/file/mem`、`"hooks": "x"`、`commands` 数组都能认
+- `api` 改为区间兼容：`1 ≤ api ≤ 2`，旧 MOD 只提示不拒绝，高于主体才拒绝
+- `ctx` 新增 `api` / `host` / `supports()` / `legacy`，MOD 可做特性探测
+- 面板新增**兼容自检**：列出清单不合法、声明了没实现、实现了没声明、旧接口缺函数等问题
 
 ### 防护
 

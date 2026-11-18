@@ -64,7 +64,7 @@ def write_mod(root, mid, manifest, main_src=None):
 
 
 def base_manifest(mid, **over):
-    man = {"id": mid, "name": "演示", "version": "0.0.1", "api": 1,
+    man = {"id": mid, "name": "演示", "version": "0.0.1", "api": core.MOD_API,
            "permissions": [], "hooks": [], "commands": {}, "settings": {}}
     man.update(over)
     return man
@@ -110,7 +110,7 @@ class TestScanAndValidate(ModTestCase):
         write_mod(self.mods_dir, "old", base_manifest("old", api=99))
         m = self.manager()
         self.assertEqual(m.scan(), {})
-        self.assertIn("API 不匹配", m.last_errors["old"])
+        self.assertIn("版本过高", m.last_errors["old"])
 
     def test_id_must_match_dir(self):
         write_mod(self.mods_dir, "dir_a", base_manifest("other_id"))
