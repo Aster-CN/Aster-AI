@@ -890,7 +890,7 @@ class ModManager:
     def _seen_ids(self):
         seen = set()
         try:
-            with open(self._legacy_marker(), "r", encoding="utf-8") as f:
+            with open(self._legacy_marker(), "r", encoding="utf-8-sig") as f:
                 data = json.load(f)
             if isinstance(data, list):
                 seen |= {str(x) for x in data}
