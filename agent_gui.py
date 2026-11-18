@@ -1064,12 +1064,12 @@ UI_USER = "#1d4ed8"
 UI_AI = "#0f766e"
 UI_DEBUG = "#7c3aed"
 
-FONT_UI = ("Microsoft YaHei UI", 10)
-FONT_UI_S = ("Microsoft YaHei UI", 9)
-FONT_UI_B = ("Microsoft YaHei UI", 10, "bold")
-FONT_TITLE = ("Microsoft YaHei UI", 15, "bold")
-FONT_CHAT = ("Microsoft YaHei UI", 10)
-FONT_MONO = ("Consolas", 9)
+FONT_UI = ("Microsoft YaHei UI", 11)
+FONT_UI_S = ("Microsoft YaHei UI", 10)
+FONT_UI_B = ("Microsoft YaHei UI", 11, "bold")
+FONT_TITLE = ("Microsoft YaHei UI", 18, "bold")
+FONT_CHAT = ("Microsoft YaHei UI", 11)
+FONT_MONO = ("Consolas", 10)
 
 
 def _enable_dpi():
@@ -1137,8 +1137,8 @@ class AI_Agent:
     def _build_ui(self):
         root = self.root
         root.configure(bg=UI_BG)
-        root.minsize(760, 560)
-        root.geometry((self.soul.get("ui") or {}).get("geometry") or "900x820")
+        root.minsize(940, 700)
+        root.geometry((self.soul.get("ui") or {}).get("geometry") or "1040x920")
         root.protocol("WM_DELETE_WINDOW", self._on_close)
         try:
             self.root.tk.call("tk", "scaling", max(1.0, self.root.winfo_fpixels("1i") / 96.0))
@@ -1194,12 +1194,12 @@ class AI_Agent:
         bottom = tk.Frame(root, bg=UI_BG)
         bottom.pack(fill=tk.X, side=tk.BOTTOM, padx=14, pady=(8, 8))
         tk.Label(bottom, text="Enter 发送 · Shift+Enter 换行 · ↑/↓ 翻历史",
-                 font=("Microsoft YaHei UI", 8), bg=UI_BG, fg=UI_MUTED).pack(side=tk.BOTTOM, anchor="w", pady=(4, 0))
+                 font=("Microsoft YaHei UI", 9), bg=UI_BG, fg=UI_MUTED).pack(side=tk.BOTTOM, anchor="w", pady=(4, 0))
         row = tk.Frame(bottom, bg=UI_BG)
         row.pack(fill=tk.X, side=tk.TOP)
         box = tk.Frame(row, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
         box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.entry = tk.Text(box, height=2, font=FONT_CHAT, bg=UI_CARD, fg=UI_TEXT, relief="flat",
+        self.entry = tk.Text(box, height=3, font=FONT_CHAT, bg=UI_CARD, fg=UI_TEXT, relief="flat",
                              bd=0, padx=10, pady=8, wrap=tk.WORD, insertbackground=UI_TEXT,
                              highlightthickness=0)
         self.entry.pack(fill=tk.BOTH, expand=True)
@@ -1212,7 +1212,7 @@ class AI_Agent:
         self.send_btn = tk.Button(btn_wrap, text="发送", command=self.handle_input, font=FONT_UI_B,
                                   bg=UI_ACCENT, fg="#ffffff", activebackground=UI_ACCENT_DK,
                                   activeforeground="#ffffff", relief="flat", bd=0,
-                                  padx=24, cursor="hand2")
+                                  padx=30, cursor="hand2")
         self.send_btn.pack(fill=tk.BOTH, expand=True)
         self._placeholder(self.entry, "说点什么…")
 
@@ -1220,7 +1220,7 @@ class AI_Agent:
         wrap = tk.Frame(root, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
         wrap.pack(fill=tk.BOTH, expand=True, padx=14, pady=(8, 0))
         self.chat = tk.Text(wrap, wrap=tk.WORD, state="disabled", font=FONT_CHAT, bg=UI_CARD,
-                            fg=UI_TEXT, relief="flat", bd=0, padx=16, pady=12, spacing2=3,
+                            fg=UI_TEXT, relief="flat", bd=0, padx=20, pady=16, spacing2=5,
                             cursor="arrow", selectbackground="#cfe0ff")
         sb = tk.Scrollbar(wrap, command=self.chat.yview, width=10, bd=0, relief="flat",
                           troughcolor=UI_BG, bg="#c9ced8", activebackground="#aab1bd")
@@ -1279,14 +1279,14 @@ class AI_Agent:
 
     def _config_chat_tags(self):
         c = self.chat
-        c.tag_configure("gap", spacing1=12)
-        c.tag_configure("h_user", foreground=UI_USER, font=("Microsoft YaHei UI", 9, "bold"), spacing1=2)
-        c.tag_configure("h_ai", foreground=UI_AI, font=("Microsoft YaHei UI", 9, "bold"), spacing1=2)
-        c.tag_configure("h_sys", foreground=UI_MUTED, font=("Microsoft YaHei UI", 8, "bold"), spacing1=2)
-        c.tag_configure("h_debug", foreground=UI_DEBUG, font=("Microsoft YaHei UI", 8, "bold"), spacing1=2)
-        c.tag_configure("h_mod", foreground=UI_DEBUG, font=("Microsoft YaHei UI", 8, "bold"), spacing1=2)
+        c.tag_configure("gap", spacing1=18)
+        c.tag_configure("h_user", foreground=UI_USER, font=("Microsoft YaHei UI", 10, "bold"), spacing1=2)
+        c.tag_configure("h_ai", foreground=UI_AI, font=("Microsoft YaHei UI", 10, "bold"), spacing1=2)
+        c.tag_configure("h_sys", foreground=UI_MUTED, font=("Microsoft YaHei UI", 9, "bold"), spacing1=2)
+        c.tag_configure("h_debug", foreground=UI_DEBUG, font=("Microsoft YaHei UI", 9, "bold"), spacing1=2)
+        c.tag_configure("h_mod", foreground=UI_DEBUG, font=("Microsoft YaHei UI", 9, "bold"), spacing1=2)
         for kind in ("user", "ai", "sys", "debug", "mod"):
-            c.tag_configure(f"b_{kind}", spacing3=2,
+            c.tag_configure(f"b_{kind}", spacing3=4,
                             font=FONT_MONO if kind == "debug" else FONT_CHAT)
         c.tag_configure("b_user", foreground=UI_TEXT)
         c.tag_configure("b_ai", foreground=UI_TEXT)
@@ -1812,9 +1812,10 @@ class AI_Agent:
         self._append_to_chat(sender, msg)
 
     def debug(self, tag, msg):
-        file_log(f"DEBUG/{tag}", msg)
         if getattr(self, "_debug_on", False):
-            self.log(f"调试/{tag}", msg)
+            self.log(f"调试/{tag}", msg)      # log 内部已写文件，避免重复记两遍
+        else:
+            file_log(f"DEBUG/{tag}", msg)
 
     def finish_process(self):
         self.is_processing = False
