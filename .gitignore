@@ -16,3 +16,4 @@ aster_lora/
 .testtmp/
 mods/*/data/
 mods/*/__pycache__/
+.devhome/
