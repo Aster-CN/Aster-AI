@@ -1,3 +1,5 @@
+# 注意：mods/ 不打进 exe。打包后 mods/ 目录跟 AsterAI.exe 放在一起（见 agent_gui._app_root），
+# 这样用户能自己增删 MOD，也不用重新打包。
 a = Analysis(
     ['agent_gui.py'],
     pathex=[],

@@ -13,3 +13,6 @@ aster_gguf/
 aster_lora/
 *.gguf
 .env
+.testtmp/
+mods/*/data/
+mods/*/__pycache__/
