@@ -13,6 +13,7 @@
 - **六个钩子**：`setup` / `on_start` / `before_prompt` / `after_reply` / `command` / `on_stop`，单个 MOD 抛异常或超时只记日志，不影响对话
 - **联网 MOD `net_read`（实验）**：读取 → 筛选 → 整合 → 输出 的网页流水线，消息里带链接自动生效，也可用 `/联网：URL 问题`（见 `docs/net.md`）
 - **联网搜索（net_read 0.2.0）**：没链接但问「新闻 / 天气 / 股价」这类实时信息时自动搜索，取前 5 条结果 + 首条正文再整合；`/搜索：关键词` 手动触发；搜索走公开结果页，不需要 Key
+- **联网桥 `web_bridge`（兼容接口样板）**：`mods/web_bridge.py` + `handle_command`，直接给结果——新闻走 IT之家/Solidot/少数派 RSS 多源头条，天气走 wttr.in（带城市即查），搜索走 Bing；带链接的消息自动让给 `net_read`
 - **MOD 管理面板**（设置 → MOD 管理）与 `/mods` 指令：启用 / 停用 / 重载 / 打开目录，启用状态写进 `aster_soul.json`
 - **测试**：`tests/test_v103.py` + `tests/test_compat.py`（49 例，全离线）、`tests/smoke_gui.py`（真开窗口冒烟）
 
