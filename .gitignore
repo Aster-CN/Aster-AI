@@ -15,5 +15,7 @@ aster_lora/
 .env
 .testtmp/
 mods/*/data/
-mods/*/__pycache__/
-.devhome/
+mods/*/__pycache__/_backup_*/
+*.bak
+*.bak-*
+_backups/

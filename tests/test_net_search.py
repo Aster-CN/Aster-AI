@@ -101,12 +101,10 @@ class TestHostIntegration(unittest.TestCase):
                                       "note": "🔎 已搜索"}),
                         ("broken", {"error": "搜索失败"})]
 
-        fake = types.SimpleNamespace(
-            mods=FakeMods(),
-            log=lambda *a: None,
-            mod_log=lambda *a: None,
-            debug=lambda *a: None,
-        )
+        fake = core.AI_Agent.__new__(core.AI_Agent)
+        fake.mods = FakeMods()
+        fake.soul = {"mod_distill": False}   # 这里只测收集，蒸馏另有用例
+        fake.log = fake.mod_log = fake.debug = lambda *a, **k: None
         blocks, sources = core.AI_Agent._collect_mod_context(fake, "看看今天的新闻")
         self.assertEqual(len(blocks), 1)
         self.assertIn("联网搜索结果", blocks[0])

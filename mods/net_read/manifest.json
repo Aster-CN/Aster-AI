@@ -1,14 +1,13 @@
 {
     "id": "net_read",
     "name": "联网读取",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "api": 2,
-    "description": "实验性联网 MOD：搜索 / 读网页 → 筛选 → 整合 → 输出。不绕过验证码、不渲染 JS，抓不到就明说。",
+    "description": "实验性联网 MOD：对话里给链接就读、指定站点就只搜该站、问实时信息就开放搜索；指令只保留自检。",
     "permissions": ["net"],
     "hooks": ["on_start", "before_prompt", "command", "on_stop"],
     "commands": {
-        "/联网": "读取网页并基于正文回答：/联网：URL 你的问题（只给关键词则自动搜索）",
-        "/搜索": "联网搜索并回答：/搜索：关键词"
+        "/联网自检": "检查联网 MOD：搜索源、读网页、当前设置是否正常"
     },
     "settings": {
         "timeout": 15,

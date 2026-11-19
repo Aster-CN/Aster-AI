@@ -24,7 +24,7 @@ from html.parser import HTMLParser
 MOD = {
     "id": "net_read",
     "name": "联网读取",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "api": 2,
     "permissions": ["net"],
     "hooks": ["on_start", "before_prompt", "command", "on_stop"],
@@ -45,7 +45,8 @@ UA_HEADERS = {
 _SEARCH_HINTS = re.compile(
     r"(新闻|最新消息|最新进展|热搜|实时|天气|气温|股价|汇率|比分|赛况|行情|"
     r"发布会|上映|票价|政策|新政|发生了什么|今天发生|"
-    r"搜一下|搜搜|搜索|查一下|帮我查|查查|联网查)", re.I)
+    r"搜一下|搜搜|搜索|查一下|帮我查|查查|联网查|"
+    r"(?:在|去|上|到)[^\s，。]{0,6}(?:搜|查)|帮我(?:搜|查))", re.I)
 
 # ---------------- 读取 ----------------
 
@@ -342,6 +343,34 @@ def parse_results(html_text, limit=5):
     return out
 
 
+_NO_NET = re.compile(r"(不用联网|别联网|不要联网|不用搜|别搜|不要搜|离线回答|不用查|别查)")
+_DOMAIN_RE = re.compile(
+    r"(?<![\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?:com|cn|org|net|io|dev|co|edu|gov|me|ai|xyz|top|info|app|tv|cc))(?![\w.-])", re.I)
+_OPEN_HINT = re.compile(r"(打开|访问|去看看|看看|看一下|读一下|读读)")
+
+
+_SITE_ALIAS = {
+    "知乎": "zhihu.com", "微博": "weibo.com", "b站": "bilibili.com", "哔哩哔哩": "bilibili.com",
+    "豆瓣": "douban.com", "小红书": "xiaohongshu.com", "抖音": "douyin.com", "淘宝": "taobao.com",
+    "京东": "jd.com", "百度": "baidu.com", "贴吧": "tieba.baidu.com", "掘金": "juejin.cn",
+    "csdn": "csdn.net", "github": "github.com", "维基": "zh.wikipedia.org", "人民网": "people.com.cn",
+    "新华网": "news.cn", "36氪": "36kr.com", "少数派": "sspai.com",
+}
+
+
+def extract_site(text):
+    """从话里抠出用户指定的站点：「在知乎上搜」「去 github 看」。"""
+    m = _DOMAIN_RE.search(text or "")
+    if m:
+        return m.group(1).lower()
+    t = (text or "").lower()
+    for name, domain in _SITE_ALIAS.items():
+        if name in t:
+            return domain
+    return ""
+
+
 def wants_search(text):
     """这句话是不是在要"此刻的世界"。"""
     return bool(_SEARCH_HINTS.search(text or ""))
@@ -353,16 +382,65 @@ _FILLERS = ("帮我看看", "帮我查查", "帮我搜搜", "帮我查", "帮我
             "了解", "一下")
 
 
+_LEAD_JUNK = ("那就", "那么", "那", "好的", "好", "嗯", "先", "来", "我们", "你", "我",
+              "要不", "干脆", "直接", "再", "这")
+_TAIL_JUNK = ("吧", "呢", "啊", "呀", "了", "的", "哈", "嘛")
+
+
+def _strip_junk(q):
+    changed = True
+    while changed:
+        changed = False
+        for j in _LEAD_JUNK:
+            if q.startswith(j) and len(q) > len(j):
+                q = q[len(j):].lstrip()
+                changed = True
+                break
+        for j in _TAIL_JUNK:
+            if q.endswith(j) and len(q) > len(j) + 1:
+                q = q[: -len(j)].rstrip()
+                changed = True
+                break
+    return q
+
+
 def _clean_query(text):
     q = _clean(text or "")
+    q = re.sub(r"(?:在|去|到|从)?[^\s，。]{1,10}(?:上|里|中)?(?:搜|查)(?:一下|下)?", " ", q)
+    q = re.sub(r"site:\S+", " ", q, flags=re.I)
     for word in _FILLERS:
         q = q.replace(word, " ")
     q = re.sub(r"[？?！!。，,、；;]+", " ", q)
     q = _clean(q)
+    raw_has_de = "的新闻" in q
+    q = _strip_junk(q)
+    # 「看看新闻网今天的新闻」这类：只保留「时间 + 主题」，别把站名碎片塞进查询
+    if "新闻" in q:
+        tm = re.search(r"(今日|今天|昨天|本周|最近|本月)", q)
+        if tm:
+            q = tm.group(1) + ("的" if raw_has_de else "") + "新闻"
+        else:
+            q = "今日新闻"
     # 问"新闻"却没说是哪儿的，补一个"今日"，搜索结果会新一些
     if "新闻" in q and not re.search(r"(今日|今天|最近|本周|本月)", q):
         q = "今日" + q
     return q[:80]
+
+
+def _query_grams(query):
+    base = re.sub(r"site:\S+", " ", query or "", flags=re.I)
+    base = re.sub(r"\b(今日|今天|昨天|最近|本周|本月)\b", " ", base)
+    return _grams(_clean(base)) - {"今日", "今天"}
+
+
+def _relevant(query, item):
+    """标题/摘要与查询至少有实质重合，才算相关（拦掉字典页、百科词条这类）。"""
+    grams = _query_grams(query)
+    if not grams:
+        return True
+    text = _clean((item.get("title") or "") + " " + (item.get("snippet") or ""))
+    hit = grams & _grams(text)
+    return len(hit) >= 2 or any(len(g) >= 3 for g in hit)
 
 
 def _search(ctx, query, limit=5):
@@ -459,7 +537,11 @@ def _pipeline(ctx, url, question):
 def _search_pipeline(ctx, text):
     """搜索 → 取摘要 → （可选）读首条正文 → 整合成资料块。"""
     st = ctx.settings or {}
-    query = _clean_query(text) or _clean(text)[:40]
+    hint = str(getattr(ctx, "query_hint", "") or "").strip()
+    query = hint or _clean_query(text) or _clean(text)[:40]
+    site = extract_site(text)
+    if site and f"site:{site}" not in query:
+        query = f"{query} site:{site}"
     if not query:
         return {"error": "没听清要搜什么"}
     try:
@@ -468,6 +550,16 @@ def _search_pipeline(ctx, text):
         return {"error": f"搜索失败：{e}"}
     if not results:
         return {"error": f"没搜到「{query}」的可用结果"}
+    good = [r for r in results if _relevant(query, r)]
+    if not good:
+        return {"error": f"「{query}」的结果都不相关，已跳过（不拿无关网页充数）"}
+    results = good
+    if site:
+        keep = [r for r in results
+                if site in urllib.parse.urlsplit(r.get("url", "")).netloc.lower()]
+        if not keep:
+            return {"error": f"在 {site} 没搜到「{_clean_query(text)}」，换种说法或让我全网搜"}
+        results = keep
     parts = [_format_results(query, results)]
     sources = [r["url"] for r in results]
     if st.get("fetch_top", True):
@@ -499,28 +591,47 @@ def on_stop(ctx):
 
 
 def before_prompt(ctx, text):
-    """带链接 → 读网页；问实时信息 → 搜索；两者都没有就交给主模型。"""
-    if not text:
+    """会话触发：带链接读网页；指定站点就只查该站点；要实时信息就开放搜索。"""
+    if not text or _NO_NET.search(text):
         return None
     if ctx.settings.get("auto_url", True):
         m = re.search(r"https?://[^\s，。；、）)】>\]]+", text)
         if m:
             url = m.group(0).rstrip(".,;:!?\"'")
             return _pipeline(ctx, url, _clean(text.replace(url, " ")))
-    if ctx.settings.get("search", True) and wants_search(text):
+        site = extract_site(text)
+        if site and _OPEN_HINT.search(text) and not wants_search(text):
+            return _pipeline(ctx, f"https://{site}", _clean(text))
+    hint = str(getattr(ctx, "query_hint", "") or "").strip()
+    locked = bool(getattr(ctx, "query_hint_locked", False))
+    # 主程序已经判过「这句不用联网」，就别再自作主张
+    if ctx.settings.get("search", True) and (hint or (not locked and wants_search(text))):
         return _search_pipeline(ctx, text)
     return None
 
 
+def _selfcheck(ctx):
+    """指令只留一个：检查联网 MOD 自身是否可用。"""
+    import time as _t
+    st = ctx.settings or {}
+    lines = ["【联网自检】", f"net_read {MOD.get('version','?')} · 权限 {', '.join(MOD.get('permissions') or [])}"]
+
+    def probe(name, fn):
+        t0 = _t.time()
+        try:
+            info = fn()
+            lines.append(f"✅ {name}：{info} · {int((_t.time()-t0)*1000)}ms")
+        except Exception as e:
+            lines.append(f"❌ {name}：{type(e).__name__} {str(e)[:50]}")
+
+    probe("开放搜索", lambda: f"{len(_search(ctx, '今日新闻', 3))} 条结果")
+    probe("读网页", lambda: "正文 " + str(len(_pipeline(ctx, "https://example.com", "自检")["context"])) + " 字")
+    lines.append(f"设置：搜索={'开' if st.get('search', True) else '关'} · 结果数={st.get('search_results',5)}"
+                 f" · 读首条={'开' if st.get('fetch_top', True) else '关'} · 超时={st.get('timeout',15)}s")
+    return "\n".join(lines)
+
+
 def command(ctx, name, arg):
-    arg = (arg or "").strip()
-    if name in ("/搜索", "/search", "/搜"):
-        if not arg:
-            return {"error": "用法：/搜索：关键词"}
-        return _search_pipeline(ctx, arg)
-    m = re.match(r"(https?://\S+)\s*(.*)", arg, re.S)
-    if not m:
-        if arg:
-            return _search_pipeline(ctx, arg)      # /联网：关键词 也走搜索
-        return {"error": "用法：/联网：https://… 你的问题"}
-    return _pipeline(ctx, m.group(1), m.group(2).strip())
+    if name in ("/联网自检", "/自检", "/netcheck"):
+        return {"reply": _selfcheck(ctx)}
+    return {"error": "联网 MOD 现在只用对话触发；指令只保留 /联网自检"}

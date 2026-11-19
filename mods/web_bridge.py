@@ -17,6 +17,7 @@ import html as _html
 import json
 import re
 import time
+import urllib.parse
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
@@ -55,8 +56,32 @@ FEEDS = [
 
 NEWS_RE = re.compile(r"(新闻|头条|热点|热搜|要闻|大事|发生了什么|最近发生)")
 WEATHER_RE = re.compile(r"(天气|气温|降雨|下雨|几度|冷不冷|热不热)")
-SEARCH_RE = re.compile(r"(搜一下|搜搜|搜索|查一下|查查|帮我查|查下|搜下)")
+SEARCH_RE = re.compile(r"(搜一下|搜搜|搜索|查一下|查查|帮我查|帮我搜|查下|搜下|(?:在|去|上|到)[^\s，。]{0,6}(?:搜|查))")
 URL_RE = re.compile(r"https?://[^\s，。；、）)】>\]]+")
+_NO_NET = re.compile(r"(不用联网|别联网|不要联网|不用搜|别搜|不要搜|离线回答|不用查|别查)")
+_DOMAIN_RE = re.compile(
+    r"(?<![\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?:com|cn|org|net|io|dev|co|edu|gov|me|ai|xyz|top|info|app|tv|cc))(?![\w.-])", re.I)
+
+
+_SITE_ALIAS = {
+    "知乎": "zhihu.com", "微博": "weibo.com", "b站": "bilibili.com", "哔哩哔哩": "bilibili.com",
+    "豆瓣": "douban.com", "小红书": "xiaohongshu.com", "抖音": "douyin.com", "淘宝": "taobao.com",
+    "京东": "jd.com", "百度": "baidu.com", "贴吧": "tieba.baidu.com", "掘金": "juejin.cn",
+    "csdn": "csdn.net", "github": "github.com", "维基": "zh.wikipedia.org", "人民网": "people.com.cn",
+    "新华网": "news.cn", "36氪": "36kr.com", "少数派": "sspai.com", "掘金社区": "juejin.cn",
+}
+
+
+def extract_site(text):
+    m = _DOMAIN_RE.search(text or "")
+    if m:
+        return m.group(1).lower()
+    t = (text or "").lower()
+    for name, domain in _SITE_ALIAS.items():
+        if name in t:
+            return domain
+    return ""
 
 _FILLERS = ("帮我看看", "帮我查查", "帮我搜搜", "帮我查", "帮我搜", "我想知道", "我想问",
             "想知道", "看一下", "看看", "查查", "搜搜", "搜一下", "查一下", "搜索一下",
@@ -80,12 +105,14 @@ def handle_command(text):
     text = (text or "").strip()
     if not text or text.startswith("/"):
         return None
+    if _NO_NET.search(text):
+        return None                      # 用户明确说这次别联网
     if URL_RE.search(text):
         return None                      # 带链接 → 交给 net_read 读正文
     if WEATHER_RE.search(text):
         return _weather(text)
     if NEWS_RE.search(text):
-        return _news()
+        return _news(text)
     if SEARCH_RE.search(text):
         return _search_reply(text)
     return None
@@ -141,7 +168,35 @@ def _short_time(pub):
         return ""
 
 
-def _news(limit=8):
+def _news(text=""):
+    """新闻也走开放搜索；固定 RSS 只在搜不到时兜底。"""
+    topic = _clean_query(re.sub(r"(新闻|头条|热点|热搜|要闻|大事|发生了什么|最近发生)", " ", text or ""))
+    topic = re.sub(r"^[的了吧呢啊\s]+", "", topic).strip()
+    query = (topic + " 最新消息").strip() if len(topic) >= 2 else "今日新闻"
+    site = extract_site(text or "")
+    if site and "site:" not in query:
+        query += f" site:{site}"
+    rows = []
+    try:
+        rows = _bing(query, limit=8)
+    except Exception:
+        rows = []
+    if len(rows) >= 3:
+        if site:
+            rows, _ = _filter_site(rows, site)
+        if len(rows) < 3:
+            return _news_rss()
+        lines = [f"🔎 「{query}」的 {len(rows)} 条结果", "（开放搜索，Bing 公开结果页）"]
+        for i, r in enumerate(rows, 1):
+            lines.append(f"{i}. {r['title']}")
+            lines.append(f"   {r['url']}")
+            if r.get("snippet"):
+                lines.append(f"   {r['snippet'][:160]}")
+        return "\n".join(lines)
+    return _news_rss()
+
+
+def _news_rss(limit=8):
     return _cached(("news", limit), 300, lambda: _news_raw(limit))
 
 
@@ -292,6 +347,8 @@ def _weather(text):
 
 def _clean_query(text):
     q = _text_only(text)
+    q = re.sub(r"(?:在|去|到|从)?[^\s，。]{1,10}(?:上|里|中)?(?:搜|查)(?:一下|下)?", " ", q)
+    q = re.sub(r"site:\S+", " ", q, flags=re.I)
     for word in _FILLERS:
         q = q.replace(word, " ")
     q = re.sub(r"[？?！!。，,、；;：:]+", " ", q)
@@ -302,8 +359,23 @@ def _text_only(text):
     return re.sub(r"\s+", " ", (text or "").strip())
 
 
+def _filter_site(rows, site):
+    """Bing 不一定认 site:，客户端再筛一遍：只留该站（含子域）。"""
+    if not site:
+        return rows, 0
+    keep = []
+    for r in rows:
+        host = urllib.parse.urlsplit(r.get("url", "")).netloc.lower()
+        if site in host:
+            keep.append(r)
+    return keep, len(rows) - len(keep)
+
+
 def _search_reply(text):
     query = _clean_query(text)
+    site = extract_site(text)
+    if site and "site:" not in query:
+        query = f"{query} site:{site}"
     if len(query) < 2:
         return None
     try:
@@ -312,6 +384,10 @@ def _search_reply(text):
         return f"🔎 搜索「{query}」没成功（{type(e).__name__}），换个说法或给我链接。"
     if not rows:
         return f"🔎 没搜到「{query}」的结果——不是没网，是这次结果页没解析出来。"
+    if site:
+        rows, dropped = _filter_site(rows, site)
+        if not rows:
+            return f"🔎 在 {site} 没搜到相关结果。换种说法，或者告诉我全网搜。"
     lines = [f"🔎 「{query}」的 {len(rows)} 条结果"]
     for i, r in enumerate(rows, 1):
         lines.append(f"{i}. {r['title']}")

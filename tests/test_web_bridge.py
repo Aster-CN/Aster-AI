@@ -44,7 +44,7 @@ class TestRouting(unittest.TestCase):
         self.calls = []
         m = self.mod
         self._orig = (m._news, m._weather, m._search_reply)
-        m._news = lambda: self.calls.append("news") or "NEWS"
+        m._news = lambda t="": self.calls.append("news") or "NEWS"
         m._weather = lambda t: self.calls.append("weather") or "WEATHER"
         m._search_reply = lambda t: self.calls.append("search") or "SEARCH"
 
