@@ -705,9 +705,16 @@ def _fresh_day(day):
 _NEWS_STOP = re.compile(r"^[的了着过吧呢啊呀哦嗯啦嘛咯]+|[的了着过吧呢啊呀哦嗯啦嘛咯]+$")
 
 
+_ADDRESS = re.compile(r"(?i)^\s*(?:aster|星)\s*[，,、:：。.！!？?；;\s]*")
+_PUNCT = re.compile(r"[，,、。.！!？?；;：:\"'“”‘’()（）\[\]【】]")
+
+
 def _news_topic(text):
-    """从「看一看今天的新闻吧」这类话里取出真正的新闻话题；取不出就返回空。"""
+    """从「Aster，看一看今天的新闻吧」这类话里取出真正的新闻话题；取不出就返回空。"""
     topic = _clean(_QUERY_JUNK.sub(" ", _clean(text)))
+    topic = _ADDRESS.sub(" ", topic)
+    topic = re.sub(r"(?i)\baster\b", " ", topic)
+    topic = _PUNCT.sub(" ", topic)
     topic = re.sub(r"(新闻|要闻|头条)", " ", topic)
     topic = re.sub(r"(帮我查|帮我搜|查一下|搜一下|查查|搜索一下|搜索|"
                    r"看一看|瞧一瞧|瞧瞧|看看|听听|说说|一下)", " ", topic)
@@ -819,10 +826,12 @@ def _search_pipeline(ctx, text):
     if not site and re.search(r"(新闻|要闻|头条)", text or ""):
         try:
             n = _news_pipeline(ctx, text)
-            if n and not n.get("error"):
+            if n:
+                # 新闻类问题只走新闻链路：拿不到可核实的当日条目就如实报错，
+                # 不再回落到通用搜索（那样只会拿门户首页/百科词条充数）。
                 return n
-        except Exception:
-            pass
+        except Exception as e:
+            return {"error": f"新闻检索失败：{e}"}
     try:
         results = _search(ctx, query, int(st.get("search_results", 5) or 5))
     except Exception as e:

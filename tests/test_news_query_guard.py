@@ -41,10 +41,34 @@ class NewsTopicTest(unittest.TestCase):
     def test_pure_chitchat_has_no_topic(self):
         self.assertEqual(net._news_topic("看一看今天的新闻吧"), "")
         self.assertEqual(net._news_topic("今天的新闻"), "")
+        self.assertEqual(net._news_topic("Aster，看一看今天的新闻吧"), "")
 
     def test_real_topic_kept(self):
         self.assertEqual(net._news_topic("台风新闻"), "台风")
         self.assertEqual(net._news_topic("今天的科技新闻"), "科技")
+        self.assertEqual(net._news_topic("Aster，台风新闻"), "台风")
+
+
+class NewsNoFallbackTest(unittest.TestCase):
+    def test_news_error_does_not_fall_back_to_generic_search(self):
+        called = []
+
+        def fake_search(ctx, q, limit=5):
+            called.append(q)
+            return [{"title": "今日头条", "url": "https://www.toutiao.com/", "snippet": ""}]
+
+        with mock.patch.object(net, "_news_pipeline", return_value={"error": "没拿到当日条目"}), \
+                mock.patch.object(net, "_search", side_effect=fake_search):
+            res = net._search_pipeline(FakeCtx(), "Aster，看一看今天的新闻吧")
+        self.assertIn("error", res)
+        self.assertEqual(called, [])
+
+    def test_news_context_is_returned_as_is(self):
+        with mock.patch.object(net, "_news_pipeline",
+                               return_value={"context": "【今日新闻】\n- 某条（2026-11-20）",
+                                             "sources": ["https://www.chinanews.com.cn/"]}):
+            res = net._search_pipeline(FakeCtx(), "今天有什么新闻")
+        self.assertIn("【今日新闻】", res.get("context") or "")
 
 
 class NewsRejectTest(unittest.TestCase):
