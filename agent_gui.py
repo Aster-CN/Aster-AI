@@ -12,8 +12,8 @@ CLOUD_DB = os.path.join(CURRENT_DIR, "aster_cloud.db")
 MODEFILE_PATH = os.path.join(CURRENT_DIR, "Modelfile.aster")
 LOG_PATH = os.path.join(CURRENT_DIR, "agent.log")
 TRAIN_JSONL = os.path.join(CURRENT_DIR, "training_data.jsonl")
-LOG_MAX_LINES = 100
-LOG_KEEP_LINES = 50
+LOG_MAX_LINES = 4000
+LOG_KEEP_LINES = 2000
 OLLAMA_BASE = "http://127.0.0.1:11434"
 REQUEST_TIMEOUT = (5, 30)
 APP_VERSION = "1.0.5-beta"
@@ -539,19 +539,47 @@ def fetch_models_from_backend(base_url, api_key, is_local=False):
         data = r.json().get("data", [])
         return [m.get("id", "") for m in data if m.get("id")]
 
+_LOG_LOCK = threading.Lock()
+_LOG_WRITES = [0]
+
+
 def file_log(tag, msg):
+    """只追加写；攒够行数/体积才原子轮转一次。
+
+    原先每次写日志都要把整个文件读进来重写一遍（还顺手砍到 50 行），
+    两条消息就把整场会话冲没了，既丢证据又费 IO。
+    """
     try:
         line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [{tag}] {msg}\n"
-        if os.path.exists(LOG_PATH):
+    except Exception:
+        return
+    with _LOG_LOCK:
+        try:
+            with open(LOG_PATH, "a", encoding="utf-8") as f:
+                f.write(line)
+            _LOG_WRITES[0] += 1
+            if _LOG_WRITES[0] % 50 == 1:
+                _rotate_log_locked()
+        except Exception:
+            pass
+
+
+def _rotate_log_locked():
+    """日志过长时换一份新的：写临时文件再 os.replace，途中崩了也不会留半截。"""
+    try:
+        if not os.path.exists(LOG_PATH):
+            return
+        if os.path.getsize(LOG_PATH) < 2_000_000:
             with open(LOG_PATH, "r", encoding="utf-8", errors="ignore") as f:
-                lines = f.readlines()
-            if len(lines) >= LOG_MAX_LINES:
-                lines = lines[-LOG_KEEP_LINES:]
-            with open(LOG_PATH, "w", encoding="utf-8") as f:
-                f.writelines(lines)
-        with open(LOG_PATH, "a", encoding="utf-8") as f:
-            f.write(line)
-    except:
+                if sum(1 for _ in f) < LOG_MAX_LINES:
+                    return
+        with open(LOG_PATH, "r", encoding="utf-8", errors="ignore") as f:
+            lines = f.readlines()
+        tmp = LOG_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(lines[-LOG_KEEP_LINES:])
+        os.replace(tmp, LOG_PATH)
+    except Exception:
         pass
 
 def _open_path(path):
@@ -2934,6 +2962,32 @@ class AI_Agent:
             return "我是 Aster（星 AI）。"
         return again or ans
 
+    # 一句话事实别把「用户询问了…」这类事件、和写过的重复条目反复灌进库里
+    _TRANSIENT_FACT = ("几点", "天气", "气温", "现在时间", "几号", "星期几",
+                       "晚安", "早安", "吃饭")
+    _EVENT_FACT = ("用户询问", "用户问了", "用户提到", "用户说", "用户觉得",
+                   "用户邀请", "AI回答", "AI表示", "称呼用户为")
+
+    @classmethod
+    def _fact_usable(cls, content, kind, known):
+        c = (content or "").strip()
+        if kind not in ("fact", "preference") or not (4 <= len(c) <= 60):
+            return False
+        if any(k in c for k in cls._TRANSIENT_FACT):
+            return False
+        if c.startswith(cls._EVENT_FACT) or "询问了" in c:
+            return False
+        norm = re.sub(r"[^\w\u4e00-\u9fff]", "", c)
+        if not norm:
+            return False
+        for old in known:
+            o = re.sub(r"[^\w\u4e00-\u9fff]", "", old or "")
+            if not o:
+                continue
+            if norm == o or norm in o or (len(o) >= 6 and o in norm):
+                return False
+        return True
+
     def cloud_learn_async(self, user_text, ai_text):
         active = self.soul.get("active_backend", "cloud")
         # 混合模式下云端辅助不该停：记忆提炼照样走云端
@@ -2958,18 +3012,51 @@ class AI_Agent:
                 items = json.loads(m.group(0))
                 if not items: return
                 conn = sqlite3.connect(CLOUD_DB, timeout=5); cur = conn.cursor()
+                known = [row[0] for row in cur.execute("SELECT content FROM facts").fetchall()]
                 now = get_real_time(); n = 0
                 for it in items[:5]:
                     c = (it.get("content") or "").strip()
-                    if len(c) < 3: continue
+                    if not self._fact_usable(c, it.get("kind", "fact"), known):
+                        continue
                     cur.execute("INSERT OR IGNORE INTO facts(content,kind,importance,created_at,last_used) VALUES(?,?,?,?,?)",
                                 (c, it.get("kind","fact"), int(it.get("importance",1)), now, now))
+                    if cur.rowcount:
+                        known.append(c)
                     n += cur.rowcount
                 conn.commit(); conn.close()
                 if n: file_log("cloud_learn", f"写入 {n} 条 SQL 事实")
             except Exception as e:
                 file_log("cloud_learn", f"异常: {e}")
         threading.Thread(target=run, daemon=True).start()
+
+    _CLOCK_Q = re.compile(r"(几点了|现在几点|什么时间了|几时了|多少点了|现在是什么时间)")
+    _DATE_Q = re.compile(r"(今天几号|今天几月几号|今天是什么日子|星期几|今天周几|今天礼拜几|今天是几号)")
+
+    def _quick_answer(self, text):
+        """时间/日期这类有确定答案的问题，直接由代码回答。"""
+        q = (text or "").strip().rstrip("？?。!！")
+        if not q or len(q) > 14:
+            return ""
+        now = time.localtime()
+        if self._CLOCK_Q.search(q):
+            return f"现在 {time.strftime('%H:%M', now)}。"
+        if self._DATE_Q.search(q):
+            wd = "一二三四五六日"[now.tm_wday]
+            return f"今天是 {now.tm_year} 年 {now.tm_mon} 月 {now.tm_mday} 日，星期{wd}。"
+        return ""
+
+    def _followup_text(self, text):
+        """把「再看看玉溪市的」这类追问补全成「玉溪天气」，让 MOD 认得出意图。"""
+        if getattr(self, "_last_intent", "") != "weather" or _needs_online(text):
+            return text
+        m = re.search(r"([\u4e00-\u9fff]{2,8}?市)", text or "")
+        if m:
+            city = re.sub(r"^(再看看|再看|还有|那么|那|这|就|也|顺便|再)+", "", m.group(1))
+            if len(city) >= 2:
+                return f"{city}天气"
+        if re.search(r"(再看看|再看|那里|那边|换个|换成|呢|怎么样|冷不冷|热不热)", text or ""):
+            return f"{text} 天气"
+        return text
 
     def process(self, text):
         try:
@@ -2991,6 +3078,16 @@ class AI_Agent:
                 self.log("AI (Aster)", "我仍是 Aster，不过可以陪你玩这个设定。你想让我扮演什么？")
                 self.finish_process(); return
 
+            # 几点/几号这类问题由代码直接答，别让 3B 猜、也别花一次云端
+            quick = self._quick_answer(text)
+            if quick:
+                self.log("AI", quick)
+                self._push_history(text, quick)
+                self.finish_process(); return
+
+            # 上一轮的搜索词不能带到这一轮：不然「再看看玉溪市的」会拿北京的词去搜
+            self.mods.set_query_hint("", locked=False)
+
             # 旧接口插件（mods/*.py 的 handle_command）可以整段接管这次回复
             early = None
             if not (self._net_mods_active() and _needs_online(text)):
@@ -3006,12 +3103,16 @@ class AI_Agent:
             mem = self.retrieve_all(text)
             rd = self._recent_pairs(2)
             rd_text = "\n".join(f"用户: {d.get('user','')}\nAI: {d.get('ai','')}" for d in rd)
-            if self._net_mods_active() and _needs_online(text):
-                hint = self._trim_query(text)
+            # 上一轮问的是天气，这一轮只说「再看看玉溪市的」：把意图接上
+            mod_text = self._followup_text(text)
+            if self._net_mods_active() and _needs_online(mod_text):
+                hint = self._trim_query(mod_text)
                 self.mods.set_query_hint(hint, locked=True)
                 mode = self.soul.get("mod_query_trim", "keyword")
                 self.debug("裁剪", f"query={hint!r}（{'模型' if mode == 'model' else '关键词'}裁剪）")
-            mod_blocks, mod_sources = self._collect_mod_context(text)
+            mod_blocks, mod_sources = self._collect_mod_context(mod_text)
+            # 记下这轮问的是不是天气，下一轮「再看看玉溪市的」才知道要接什么
+            self._last_intent = "weather" if any("联网天气预报" in b for b in mod_blocks) else ""
             if mod_blocks:
                 final_prompt = (f"时间:{t}\n记忆:{mem}\n历史:{rd_text}\n"
                                 f"外部资料:\n" + "\n\n".join(mod_blocks) + f"\n用户:{text}")

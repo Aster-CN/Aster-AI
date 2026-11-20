@@ -1,0 +1,198 @@
+# -*- coding: utf-8 -*-
+"""实机 5 个 bug 的回归：日志自吞、搜索词残留、时间答不出、天气追问、事实污染。"""
+import os
+import re
+import shutil
+import unittest
+import uuid
+from unittest import mock
+
+import agent_gui as core
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 别的测试模块会为了静音把 core.file_log 换成 lambda（全局生效），这里留住真身
+REAL_FILE_LOG = core.file_log
+
+
+class Dummy(core.AI_Agent):
+    """不跑 __init__：_quick_answer / _followup_text 只用到类属性和 _last_intent。"""
+
+    def __init__(self, intent=""):
+        self._last_intent = intent
+
+
+def logdir():
+    # mkdtemp 在 Windows 上会建出「仅所有者」目录，这里和 test_local_tuning 一样自己建
+    base = os.path.join(ROOT, ".testtmp")
+    os.makedirs(base, exist_ok=True)
+    d = os.path.join(base, "log_" + uuid.uuid4().hex[:10])
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+class FileLogTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = logdir()
+        self.path = os.path.join(self.dir, "agent.log")
+        p = mock.patch.object(core, "LOG_PATH", self.path)
+        p.start()
+        self.addCleanup(p.stop)
+        f = mock.patch.object(core, "file_log", REAL_FILE_LOG)
+        f.start()
+        self.addCleanup(f.stop)
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_append_keeps_whole_session(self):
+        # 旧实现每写一次就把文件砍到 50 行，两轮就把整场会话冲掉
+        for i in range(120):
+            core.file_log("调试", f"第{i}行")
+        text = read(self.path)
+        self.assertEqual(text.count("\n"), 120)
+        self.assertIn("第0行", text)
+        self.assertIn("第119行", text)
+
+    def test_rotate_keeps_last_lines(self):
+        with mock.patch.object(core, "LOG_MAX_LINES", 20), \
+                mock.patch.object(core, "LOG_KEEP_LINES", 5):
+            for i in range(30):
+                core.file_log("调试", f"L{i}")
+            core._rotate_log_locked()
+        lines = [l for l in read(self.path).splitlines() if l]
+        self.assertEqual(len(lines), 5)
+        self.assertIn("L29", lines[-1])
+
+    def test_rotate_skips_short_log(self):
+        core.file_log("调试", "只有一行")
+        core._rotate_log_locked()
+        self.assertIn("只有一行", read(self.path))
+
+
+class QuickAnswerTest(unittest.TestCase):
+    def test_clock(self):
+        out = core.AI_Agent._quick_answer(Dummy(), "Aster，几点了")
+        self.assertRegex(out, r"^现在 \d{2}:\d{2}。$")
+
+    def test_date(self):
+        out = core.AI_Agent._quick_answer(Dummy(), "今天几号")
+        self.assertRegex(out, r"^今天是 \d{4} 年 \d{1,2} 月 \d{1,2} 日，星期[一二三四五六日]。$")
+
+    def test_chitchat_not_hijacked(self):
+        self.assertEqual(core.AI_Agent._quick_answer(Dummy(), "今天有点累"), "")
+        self.assertEqual(core.AI_Agent._quick_answer(Dummy(), "你说现在几点了呢我最近总睡不好"), "")
+
+
+class FollowupTextTest(unittest.TestCase):
+    def test_city_followup(self):
+        self.assertEqual(core.AI_Agent._followup_text(Dummy("weather"), "Aster，再看看玉溪市的"),
+                         "玉溪市天气")
+
+    def test_generic_followup(self):
+        self.assertEqual(core.AI_Agent._followup_text(Dummy("weather"), "那边冷不冷"),
+                         "那边冷不冷 天气")
+
+    def test_explicit_question_untouched(self):
+        t = "明天北京天气怎么样"
+        self.assertEqual(core.AI_Agent._followup_text(Dummy("weather"), t), t)
+
+    def test_no_intent_untouched(self):
+        self.assertEqual(core.AI_Agent._followup_text(Dummy(""), "再看看玉溪市的"), "再看看玉溪市的")
+
+
+class FactUsableTest(unittest.TestCase):
+    def test_normal_fact_ok(self):
+        self.assertTrue(core.AI_Agent._fact_usable("用户的名字是星。", "fact", []))
+
+    def test_transient_rejected(self):
+        self.assertFalse(core.AI_Agent._fact_usable("今天天气不错", "fact", []))
+
+    def test_event_rejected(self):
+        self.assertFalse(core.AI_Agent._fact_usable("用户询问了AI的创造者", "fact", []))
+
+    def test_meta_question_rejected(self):
+        self.assertFalse(core.AI_Agent._fact_usable("用户询问现在几点了", "fact", []))
+
+    def test_kind_rejected(self):
+        self.assertFalse(core.AI_Agent._fact_usable("我喜欢下雨天", "chat", []))
+
+    def test_duplicate_rejected(self):
+        known = ["AI称呼用户为「星」"]
+        self.assertFalse(core.AI_Agent._fact_usable("AI称呼用户为星", "fact", known))
+
+    def test_short_rejected(self):
+        self.assertFalse(core.AI_Agent._fact_usable("星", "fact", []))
+
+
+class Proc(core.AI_Agent):
+    """只跑 process() 的骨架：MOD 与后端全部打桩。"""
+
+    def __init__(self):
+        self.soul = {"active_backend": "local", "backends": {}, "mod_query_trim": "keyword"}
+        self.memory = {"recent_dialogs": [], "knowledge_db": []}
+        self.hints = []
+        self.mods = mock.Mock()
+        self.mods.set_query_hint.side_effect = lambda h, locked=False: self.hints.append((h, locked))
+        self.mods.try_early_reply.return_value = None
+        self.logs = []
+        self.finished = 0
+
+    def log(self, tag, msg):
+        self.logs.append((tag, msg))
+
+    def debug(self, *a, **k):
+        pass
+
+    def finish_process(self):
+        self.finished += 1
+
+    def _guard_identity(self, text):
+        return False
+
+    def _net_mods_active(self):
+        return False
+
+    def _persona(self):
+        return "你是 Aster。"
+
+    def retrieve_all(self, text):
+        return ""
+
+    def _collect_mod_context(self, text):
+        return ([], [])
+
+    def _do_chat(self, prompt, system=None):
+        return ("我在。", "local")
+
+    def _push_history(self, *a, **k):
+        pass
+
+    def _save_training_pair(self, *a, **k):
+        pass
+
+    def cloud_learn_async(self, *a, **k):
+        pass
+
+    def _run_mod_after(self, *a, **k):
+        pass
+
+
+class ProcessWiringTest(unittest.TestCase):
+    def test_hint_cleared_before_new_turn(self):
+        a = Proc()
+        a.process("今天有点累")
+        self.assertEqual(a.hints, [("", False)])
+
+    def test_clock_answered_without_mod_or_backend(self):
+        a = Proc()
+        a.process("Aster，几点了")
+        self.assertEqual(a.logs[-1][0], "AI")
+        self.assertRegex(a.logs[-1][1], r"^现在 ")
+        self.assertEqual(a.mods.set_query_hint.call_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
