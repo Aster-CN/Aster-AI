@@ -193,6 +193,50 @@ class ProcessWiringTest(unittest.TestCase):
         self.assertRegex(a.logs[-1][1], r"^现在 ")
         self.assertEqual(a.mods.set_query_hint.call_count, 0)
 
+    def test_bare_name_answered_without_inference(self):
+        a = Proc()
+        a.process("Aster")
+        self.assertEqual(a.logs[-1], ("AI", "我在，星。"))
+        self.assertEqual(getattr(a, "_do_chat_calls", 0), 0)
+        a2 = Proc()
+        a2.process("星，")
+        self.assertEqual(a2.logs[-1], ("AI", "我在，星。"))
+
+
+class GreetingGuardTest(unittest.TestCase):
+    """上一轮道过晚安后只喊名字，3B 会把问候再送一遍。"""
+
+    def test_greeting_repeated_is_greeting_echo(self):
+        self.assertTrue(core.AI_Agent._greeting_echo("晚安了，星，好梦。明天见。", "Aster"))
+        self.assertFalse(core.AI_Agent._greeting_echo("晚安，星。好梦。", "晚安"))
+        self.assertFalse(core.AI_Agent._greeting_echo("我是 Aster（星 AI）。", "你是谁"))
+        self.assertFalse(core.AI_Agent._greeting_echo("我在，星。", "Aster"))
+
+    def test_short_greeting_draft_skips_polish(self):
+        self.assertTrue(core.AI_Agent._is_greeting_draft("晚安，星。好梦。"))
+        self.assertFalse(core.AI_Agent._is_greeting_draft("晚安。好梦。"))
+        self.assertFalse(core.AI_Agent._is_greeting_draft("早上好，星。今天有什么打算？要聊点啥吗"))
+
+
+class LearnableTurnTest(unittest.TestCase):
+    """时令问答、接地回答、兜底句不该沉淀成训练语料。"""
+
+    def test_transient_question_rejected(self):
+        f = core.AI_Agent._learnable_turn
+        self.assertFalse(f("北京天气怎么样", "北京今天多云，-1~9℃。", "hybrid·资料直答"))
+        self.assertFalse(f("Aster，看一看今天的新闻吧", "星，今天三条：卫星发射……", "hybrid·资料直答"))
+        self.assertFalse(f("现在几点了", "现在 21:51。", "local"))
+
+    def test_grounded_answer_rejected(self):
+        f = core.AI_Agent._learnable_turn
+        self.assertFalse(f("python 最新版本", "3.15.2（来源：https://www.python.org/）", "hybrid"))
+        self.assertFalse(f("你好", "嗯，我在。", "hybrid·云端兜底"))
+
+    def test_normal_turn_kept(self):
+        f = core.AI_Agent._learnable_turn
+        self.assertTrue(f("今天有点累", "累了就歇会儿，我在这儿。", "hybrid·本地精修"))
+        self.assertTrue(f("你还记得我吗", "记得你，星。", "local"))
+
 
 if __name__ == "__main__":
     unittest.main()

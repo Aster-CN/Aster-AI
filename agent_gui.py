@@ -2249,6 +2249,8 @@ class AI_Agent:
                 return self._cloud_answer(prompt, system), "hybrid·云端兜底"
             except Exception as e:
                 return f"混合模式本地产出为空，云端也不可用：{e}", "none"
+        if self._is_greeting_draft(draft):
+            return draft, "hybrid·本地"   # 「晚安，星。好梦。」已经对了，别让精修改掉称呼
         if len(draft) < 6:
             # 「星。」「……星。」这种退化草稿，精修救不回来，直接让云端重答
             file_log("混合", f"草稿过短({len(draft)}字)，改由云端作答: {draft!r}")
@@ -2733,6 +2735,9 @@ class AI_Agent:
         user = (user or "").strip(); ai = (ai or "").strip()
         if len(user) < 2 or len(ai) < 4:
             return                      # 空话/单字不进训练集
+        if not self._learnable_turn(user, ai, backend):
+            file_log("training_pair", f"时令/接地/兜底回答不入训练集: {ai[:24]!r}")
+            return
         try:
             conn = sqlite3.connect(CLOUD_DB, timeout=5); cur = conn.cursor()
             cur.execute("SELECT 1 FROM training_pairs WHERE user_text=? LIMIT 1", (user,))
@@ -2907,6 +2912,44 @@ class AI_Agent:
             return len(q) > 8
         return True
 
+    _GREET_WORDS = ("晚安", "早安", "早上好", "午安", "好梦", "明天见")
+    _SLEEP_INTENT = ("晚安", "睡", "梦", "早上", "早起", "明天见", "休息", "早晨")
+
+    @classmethod
+    def _greeting_echo(cls, text, question=""):
+        """回复在道晚安/早安，可用户压根没提睡觉或早晨——这是把上一轮的问候又送了一遍。"""
+        t = (text or "").strip()
+        if not any(g in t for g in cls._GREET_WORDS):
+            return False
+        return not any(k in (question or "") for k in cls._SLEEP_INTENT)
+
+    @classmethod
+    def _is_greeting_draft(cls, text):
+        """短寒暄草稿（带称呼「星」）已经说对了，就别送去云端精修改措辞。"""
+        t = (text or "").strip()
+        return (4 <= len(t) <= 16 and "星" in t
+                and any(t.startswith(g) for g in cls._GREET_WORDS))
+
+    # 天气/新闻这类时令问答、带来源链接的接地回答，不该沉淀成训练语料
+    _TRANSIENT_AI = re.compile(r"(\d+\s*[-~～至]\s*\d+\s*℃|℃|来源[:：]|https?://|降水概率|"
+                               r"发布时间|今天|\d{1,2}[:：]\d{2})")
+    _TRANSIENT_Q = re.compile(r"(几点了|现在几点|今天几号|星期几|天气|气温|多少度|几度|新闻|要闻|头条|股价|汇率)")
+
+    @classmethod
+    def _learnable_turn(cls, text, ai, backend=""):
+        """这一问一答值不值得进训练集：时令、接地、MOD 直答都不算。"""
+        q = (text or "").strip()
+        a = (ai or "").strip()
+        if len(q) < 2 or len(a) < 6:
+            return False
+        if backend and ("资料直答" in backend or "mod" in backend or "云端兜底" in backend):
+            return False
+        if cls._TRANSIENT_Q.search(q) or cls._TRANSIENT_AI.search(a):
+            return False
+        if cls._same_reply(a, q):
+            return False
+        return True
+
     @staticmethod
     def _same_reply(a, b):
         """两句回复是否实质重复：逐字相同，或短的那句被长的整句包住。"""
@@ -2951,7 +2994,11 @@ class AI_Agent:
         echo = self._echo_of_context(text, prompt)
         copied = self._copied_example(text, q, ident)
         asking = text.rstrip().endswith(("？", "?"))
-        bad = len(text) < 4 or echo or self._is_meta_reply(text) or copied or asking
+        # 用户只喊了声名字、上一轮刚道过晚安时，3B 会把问候再送一遍（实测「Aster」→
+        # 「晚安了，星，好梦。明天见。」），这不是回答，按不合格处理
+        greet = self._greeting_echo(text, q)
+        bad = (len(text) < 4 or echo or self._is_meta_reply(text)
+               or copied or asking or greet)
         if not bad and not (ident and "Aster" not in text):
             return ans
         file_log("本地", f"回复不合格({len(text)}字)，重试一次: {text[:30]!r}")
@@ -2965,6 +3012,8 @@ class AI_Agent:
             tips.append("别照抄示例，按星这次说的话换个说法")
         if asking:
             tips.append("别用问句结尾，直接说你的想法")
+        if greet:
+            tips.append("别把上一轮的问候再送一遍，星只是在叫你")
         sys2 = (self._local_system(system) or "").rstrip() + "\n" + "；".join(tips) + "。"
         try:
             again = (self.chat_req("local", self._local_prompt(prompt), sys2) or "").strip()
@@ -2975,6 +3024,7 @@ class AI_Agent:
               and not self._same_reply(again, text)
               and not self._is_meta_reply(again)
               and not self._echo_of_context(again, prompt)
+              and not self._greeting_echo(again, q)
               and (not ident or "Aster" in again))
         if ok:
             return again
@@ -2982,6 +3032,8 @@ class AI_Agent:
             return ans                      # 重试更差，就留原来那句
         if copied and len(q) <= 7:
             return "我在，星。"              # 只喊了个名字：别背示例，给一句「在」
+        if greet:
+            return "我在，星。"              # 没头没尾回一句问候，不如应一声
         if ident:
             # 两次都说不清自己是谁：给一句来自 soul 的固定自述，别继续复述提示
             return "我是 Aster（星 AI）。"
@@ -3014,6 +3066,8 @@ class AI_Agent:
         return True
 
     def cloud_learn_async(self, user_text, ai_text):
+        if not self._learnable_turn(user_text, ai_text, ""):
+            return                      # 时令问答/接地回答里没有长期事实
         active = self.soul.get("active_backend", "cloud")
         # 混合模式下云端辅助不该停：记忆提炼照样走云端
         b = self.soul.get("backends", {}).get("cloud" if active == "hybrid" else active, {})
@@ -3108,6 +3162,12 @@ class AI_Agent:
             if quick:
                 self.log("AI", quick)
                 self._push_history(text, quick)
+                self.finish_process(); return
+
+            # 只喊了声名字（「Aster」「星」）：应一声就好，别为两个字跑一次推理
+            if not re.sub(r"(?i)aster|星|[\s，,。.！!？?；;：:]", "", text or ""):
+                self.log("AI", "我在，星。")
+                self._push_history(text, "我在，星。")
                 self.finish_process(); return
 
             # 上一轮的搜索词不能带到这一轮：不然「再看看玉溪市的」会拿北京的词去搜

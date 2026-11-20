@@ -36,6 +36,24 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+
+def _early_home():
+    """先扫一遍 --home：home 里自带 agent_gui.py 时，代码也用它（工作区验证优先）。"""
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):
+        if a == "--home" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--home="):
+            return a.split("=", 1)[1]
+    return None
+
+
+_EARLY = _early_home()
+if _EARLY:
+    _h = os.path.abspath(_EARLY)
+    if os.path.isfile(os.path.join(_h, "agent_gui.py")):
+        sys.path.insert(0, _h)
+
 import agent_gui as core  # noqa: E402
 
 PATH_KEYS = ("SOUL_JSON", "MEMORY_JSON", "CLOUD_DB", "MODEFILE_PATH", "LOG_PATH",
