@@ -5,13 +5,19 @@ import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse
 import numpy as np, gc
 
 # ================= 配置区 =================
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-SOUL_JSON = os.path.join(CURRENT_DIR, "aster_soul.json")
-MEMORY_JSON = os.path.join(CURRENT_DIR, "aster_memory.json")
-CLOUD_DB = os.path.join(CURRENT_DIR, "aster_cloud.db")
-MODEFILE_PATH = os.path.join(CURRENT_DIR, "Modelfile.aster")
-LOG_PATH = os.path.join(CURRENT_DIR, "agent.log")
-TRAIN_JSONL = os.path.join(CURRENT_DIR, "training_data.jsonl")
+# 程序目录与数据目录分离：
+#   APP_DIR  —— 代码和引擎所在（只读也能跑）
+#   HOME_DIR —— 灵魂/记忆/库/日志/模组所在；设了 ASTER_HOME 就搬过去，不设时和以前一样等于程序目录
+# 这样装到只读目录、或想把数据放别的盘，都不用改代码；测试也能把整份数据放进沙盒里跑。
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+HOME_DIR = os.path.abspath(os.environ.get("ASTER_HOME") or APP_DIR)
+CURRENT_DIR = HOME_DIR          # 兼容历史引用：数据、日志、模组都按 HOME 走
+SOUL_JSON = os.path.join(HOME_DIR, "aster_soul.json")
+MEMORY_JSON = os.path.join(HOME_DIR, "aster_memory.json")
+CLOUD_DB = os.path.join(HOME_DIR, "aster_cloud.db")
+MODEFILE_PATH = os.path.join(HOME_DIR, "Modelfile.aster")
+LOG_PATH = os.path.join(HOME_DIR, "agent.log")
+TRAIN_JSONL = os.path.join(HOME_DIR, "training_data.jsonl")
 LOG_MAX_LINES = 4000
 LOG_KEEP_LINES = 2000
 OLLAMA_BASE = "http://127.0.0.1:11434"
@@ -43,7 +49,14 @@ def brain_label(model=None):
 
 
 # 内嵌推理引擎（不依赖 ollama）：engine\llama-server.exe + engine\models\*.gguf
-ENGINE_DIR = os.path.join(CURRENT_DIR, "engine")
+# 引擎体积大、只读使用：显式给了 ASTER_ENGINE_DIR 就用它，否则先找数据目录、再回落程序目录。
+_ENV_ENGINE = os.environ.get("ASTER_ENGINE_DIR") or ""
+if _ENV_ENGINE:
+    ENGINE_DIR = os.path.abspath(_ENV_ENGINE)
+else:
+    ENGINE_DIR = os.path.join(HOME_DIR, "engine")
+    if not os.path.isdir(ENGINE_DIR):
+        ENGINE_DIR = os.path.join(APP_DIR, "engine")
 EMBEDDED_MODEL_NAME = "aster-3b-v1.0.0"
 _EMBEDDED = {"proc": None, "port": None, "model": None}
 
@@ -132,7 +145,8 @@ def start_embedded(timeout=180):
         return _start_embedded_locked(timeout)
 
 
-PID_FILE = os.path.join(ENGINE_DIR, "llama-server.pid")
+# 引擎目录可以只读：pid 和引擎日志属于运行状态，放数据目录（HOME），不往引擎目录里写。
+PID_FILE = os.path.join(HOME_DIR, "llama-server.pid")
 
 
 def _pid_alive(pid):
@@ -169,7 +183,7 @@ def _spawn_embedded(ctx_size, ngl, timeout):
     import threading as _th
     exe, model = embedded_server_path(), embedded_model_path()
     port = _pick_free_port()
-    log_path = os.path.join(ENGINE_DIR, "llama-server.log")
+    log_path = os.path.join(HOME_DIR, "llama-server.log")
     try:
         logf = open(log_path, "a", encoding="utf-8", errors="replace")
         logf.write(f"\n===== {get_real_time()} ctx={ctx_size} ngl={ngl} port={port} =====\n")
@@ -789,10 +803,14 @@ _DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 
 def _app_root():
-    """打包成 exe 后，mods/ 跟着 exe 走；源码运行时跟着 agent_gui.py 走。"""
+    """mods/ 跟着数据目录（ASTER_HOME）走；那里没有 mods 时回落到程序目录。"""
     if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    return CURRENT_DIR
+        base = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        base = CURRENT_DIR
+    if os.path.isdir(os.path.join(base, "mods")):
+        return base
+    return APP_DIR
 
 
 MODS_DIR = os.path.join(_app_root(), "mods")
