@@ -1,4 +1,4 @@
-﻿import tkinter as tk
+import tkinter as tk
 from tkinter import scrolledtext, messagebox, simpledialog, ttk
 import requests, re, os, sys, threading, subprocess, base64, time, ntplib, json, ctypes, string, concurrent.futures
 import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback, queue
@@ -3073,7 +3073,9 @@ class AI_Agent:
                 self.mod_log("MOD", note)
             c = str(res.get("context") or "").strip()
             if c:
-                c = self._mod_distill(mid, c, text).strip()
+                # 新闻要点就是那几条标题，蒸馏容易把人和时间搓掉，直接交给云端作答
+                if "新闻" not in text:
+                    c = self._mod_distill(mid, c, text).strip()
                 if c in ("无关", "无关。", "无关！"):
                     self.mod_log("MOD", f"🧪 {mid}: 检查判定与问题无关，已丢弃这批资料")
                     continue
