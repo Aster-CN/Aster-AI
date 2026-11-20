@@ -307,11 +307,13 @@ def _post_chat(base, messages, temperature, max_tokens):
     return requests.post(f"{base}/chat/completions",
                          json={"messages": messages, "temperature": temperature,
                                "max_tokens": max_tokens, "stream": False,
+                               # 3B 在 0.8 下会突然跑偏（「是人是鬼，你拿捏着」），收一点温、加点重复惩罚
+                               "top_p": 0.9, "repeat_penalty": 1.15,
                                "stop": EMBED_STOPS},
                          timeout=(10, 180))
 
 
-def embedded_chat(messages, temperature=0.8, max_tokens=512):
+def embedded_chat(messages, temperature=0.7, max_tokens=512):
     messages = _shrink_messages(messages)
     base = start_embedded()
     if not base:
@@ -2031,11 +2033,22 @@ class AI_Agent:
             c.get("base_url") and c.get("model") and c.get("api_key"))
 
     def _local_system(self, system=None):
-        """本地小模型天生爱当客服，调用时额外压一句风格约束。"""
+        """本地小模型天生爱当客服，调用时额外压风格约束，再给几个短例子锚住语气。"""
         return (system or "") + (
-            "\n【本地约束】只回一到两句；不要问「有什么可以帮您」；"
+            "\n【本地约束】只回一到两句，十到三十个字；不要问「有什么可以帮您」；"
             "不要以提问结尾；不列步骤；称呼对方「星」；"
-            "不确定的就直说不知道，别编天气、时间、书单或别人说过的话。")
+            "被问「你是谁」时，只答「我是 Aster（星 AI）」，不要给自己加别的身份；"
+            "记忆里没有的事不要编：别编天气、时间、书单、别人说过的话，"
+            "也别编「我们之前聊过什么」——记忆为空就照实说记不清；"
+            "记忆段里写了答案时，就照记忆里的说法答，别自己另编一套；"
+            "被问记得什么，从记忆里挑一条说出来，不要只说「记不清」；"
+            "不要用问句结尾。"
+            "\n【语气示例】只学语气和长度，不要照抄："
+            "「晚安」→「晚安，星。好梦。」；"
+            "「今天有点累」→「累了就歇会儿，我在这儿。」；"
+            "「你是谁」→「我是 Aster（星 AI）。」；"
+            "「Aster」→「我在，星。」；"
+            "「我睡不着」→「先别急着睡，跟我说说你在想什么。」")
 
     # ---------- 混合模式：本地生成 → 云端精修 ----------
     # 云端不再负责从零作答，只把本地草稿的措辞、语气修到 Aster 的样子。
@@ -2638,26 +2651,71 @@ class AI_Agent:
         if hits: file_log("检索JSON", f"命中 {hits}")
         return "\n".join(hits[:top_k])
 
-    def retrieve_sql(self, query, top_k=3):
+    STOP_GRAMS = ("什么", "怎么", "为什", "一句", "解释", "是不", "么是", "怎样",
+                  "如何", "这个", "那个", "我们", "你们", "可以", "没有", "一个")
+
+    @classmethod
+    def _grams(cls, query, n=2):
+        """把问题切成二元词片段，用来配事实库（整串 LIKE 匹配不上「用一句话解释什么是混合模式」）。"""
+        q = re.sub(r"[^\w\u4e00-\u9fff]+", " ", query or "")
+        out = []
+        for seg in q.split():
+            for i in range(len(seg) - n + 1):
+                g = seg[i:i + n]
+                if g not in cls.STOP_GRAMS and g not in out:
+                    out.append(g)
+        return out[:24]
+
+    def retrieve_sql(self, query, top_k=2):
         if not os.path.exists(CLOUD_DB): return ""
+        q = (query or "").strip()
+        # 太短的问题（「Aster」「嗯」）没有可配的实词，硬配只会配出一堆无关事实
+        if len(q) < 6: return ""
         try:
+            grams = self._grams(q)
+            if not grams: return ""
             conn = sqlite3.connect(CLOUD_DB, timeout=5); cur = conn.cursor()
-            cur.execute("""SELECT id, content FROM facts WHERE content LIKE ?
-                           ORDER BY importance DESC, use_count DESC, last_used DESC LIMIT ?""",
-                        (f"%{query[:20]}%", top_k))
-            rows = cur.fetchall()
-            if not rows: conn.close(); return ""
+            rows = cur.execute("SELECT id, content, importance FROM facts").fetchall()
+            scored = []
+            for fid, content, imp in rows:
+                low = (content or "").lower()
+                score = sum(1 for g in grams if g.lower() in low)
+                need = 3 if len(grams) > 6 else 2
+                # 命中比例太低的事实宁可不要：3B 会拿它当自己知道的事说出来
+                if score >= need and score / max(1, len(grams)) >= 0.3:
+                    scored.append((score, imp or 0, fid, content))
+            if not scored:
+                conn.close(); return ""
+            scored.sort(key=lambda x: (-x[0], -x[1]))
+            top = scored[:top_k]
             now = get_real_time()
-            for fid, _ in rows:
+            for _, _, fid, _ in top:
                 cur.execute("UPDATE facts SET last_used=?, use_count=use_count+1 WHERE id=?", (now, fid))
             conn.commit(); conn.close()
-            file_log("检索SQL", f"命中 {[r[1] for r in rows]}")
-            return "\n".join(r[1] for r in rows)
+            file_log("检索SQL", f"命中 {[t[3][:24] for t in top]}")
+            return "\n".join(t[3] for t in top)
         except Exception as e:
             file_log("检索SQL", f"异常: {e}"); return ""
 
+    # 问「记得什么」这类回忆问题时检索多半是空的；用真实近况兜底，免得模型现编
+    RECALL_Q = ("记得", "之前", "以前", "聊过", "上次", "我们说过", "回忆", "还记得")
+
+    def _recall_memory(self, query):
+        """把最近真实聊过的用户原话捞出来当记忆：只取用户说的，不取 AI 说过的。"""
+        if not any(k in (query or "") for k in self.RECALL_Q):
+            return ""
+        lines = []
+        for d in self._recent_pairs(6):
+            u = str(d.get("user", "")).strip()
+            if u and u not in lines:
+                lines.append(u)
+        if not lines:
+            return ""
+        return "星最近说过：" + "；".join(lines[-4:])
+
     def retrieve_all(self, query):
-        return "\n".join(filter(None, [self.retrieve_json(query, 1), self.retrieve_sql(query, 3)]))
+        got = "\n".join(filter(None, [self.retrieve_json(query, 1), self.retrieve_sql(query, 3)]))
+        return got or self._recall_memory(query)
 
     def chat_req(self, backend_name, prompt, system=None):
         if backend_name == "local" and embedded_ready() and self.soul.get("embedded_local", True):
@@ -2717,6 +2775,27 @@ class AI_Agent:
     # 上自己的名字。」），这类回复既不是回答也不该进历史，一律按不合格处理。
     META_HINTS = ("回答里要", "带上自己的名字", "不要把上一轮", "不要只回",
                   "请用一句完整的话", "不要重复你上一轮", "用一句自然的中文回答")
+    # 语气示例原文：3B 会原样背出来（实测把「晚安」示例答给了「Aster」），得能认出来
+    STYLE_EXAMPLES = ("晚安，星。好梦。", "累了就歇会儿，我在这儿。",
+                      "先别急着睡，跟我说说你在想什么。", "我是 Aster（星 AI）。",
+                      "我在，星。")
+
+    @classmethod
+    def _copied_example(cls, text, question="", ident=False):
+        """这句是不是照抄了语气示例（被问身份时照抄身份那句是允许的）。"""
+        t = (text or "").strip()
+        if t not in cls.STYLE_EXAMPLES:
+            return False
+        if t == "我是 Aster（星 AI）。":
+            return not ident
+        q = question or ""
+        if t == "晚安，星。好梦。":
+            return "晚安" not in q and "睡" not in q
+        if t == "累了就歇会儿，我在这儿。":
+            return "累" not in q
+        if t == "我在，星。":
+            return len(q) > 8
+        return True
 
     @staticmethod
     def _same_reply(a, b):
@@ -2760,7 +2839,9 @@ class AI_Agent:
         q = question or ""
         ident = any(k in q for k in self.IDENTITY_Q)
         echo = self._echo_of_context(text, prompt)
-        bad = len(text) < 4 or echo or self._is_meta_reply(text)
+        copied = self._copied_example(text, q, ident)
+        asking = text.rstrip().endswith(("？", "?"))
+        bad = len(text) < 4 or echo or self._is_meta_reply(text) or copied or asking
         if not bad and not (ident and "Aster" not in text):
             return ans
         file_log("本地", f"回复不合格({len(text)}字)，重试一次: {text[:30]!r}")
@@ -2770,6 +2851,10 @@ class AI_Agent:
             tips.append("你的名字是 Aster")
         if echo:
             tips.append("不要重复你上一轮说过的话")
+        if copied:
+            tips.append("别照抄示例，按星这次说的话换个说法")
+        if asking:
+            tips.append("别用问句结尾，直接说你的想法")
         sys2 = (self._local_system(system) or "").rstrip() + "\n" + "；".join(tips) + "。"
         try:
             again = (self.chat_req("local", self._local_prompt(prompt), sys2) or "").strip()
@@ -2785,6 +2870,8 @@ class AI_Agent:
             return again
         if not bad:
             return ans                      # 重试更差，就留原来那句
+        if copied and len(q) <= 7:
+            return "我在，星。"              # 只喊了个名字：别背示例，给一句「在」
         if ident:
             # 两次都说不清自己是谁：给一句来自 soul 的固定自述，别继续复述提示
             return "我是 Aster（星 AI）。"
