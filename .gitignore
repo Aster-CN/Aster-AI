@@ -20,3 +20,7 @@ _backup_*/
 *.bak
 *.bak-*
 _backups/
+
+llama-server.log
+llama-server.pid
+*.pid
