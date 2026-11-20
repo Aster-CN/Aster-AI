@@ -702,10 +702,22 @@ def _fresh_day(day):
     return (datetime.date.today() - d).days <= _FRESH_DAYS
 
 
+_NEWS_STOP = re.compile(r"^[的了着过吧呢啊呀哦嗯啦嘛咯]+|[的了着过吧呢啊呀哦嗯啦嘛咯]+$")
+
+
 def _news_topic(text):
-    topic = _clean(_QUERY_JUNK.sub(" ", _clean(text))).replace("新闻", "").replace("要闻", "").replace("头条", "")
-    topic = _clean(re.sub(r"(帮我查|帮我搜|查一下|搜一下|查查|搜索一下|搜索|看看|一下)", " ", topic))
-    return topic if len(topic) >= 2 else ""
+    """从「看一看今天的新闻吧」这类话里取出真正的新闻话题；取不出就返回空。"""
+    topic = _clean(_QUERY_JUNK.sub(" ", _clean(text)))
+    topic = re.sub(r"(新闻|要闻|头条)", " ", topic)
+    topic = re.sub(r"(帮我查|帮我搜|查一下|搜一下|查查|搜索一下|搜索|"
+                   r"看一看|瞧一瞧|瞧瞧|看看|听听|说说|一下)", " ", topic)
+    topic = _clean(topic)
+    topic = _NEWS_STOP.sub("", topic).strip()
+    topic = _clean(topic)
+    # 只剩「的/了/吧」这类虚词，说明原话里没有话题
+    if len(topic) < 2 or all(ch in "的了着过吧呢啊呀哦嗯啦嘛咯" for ch in topic):
+        return ""
+    return topic
 
 
 def _news_from_rss(ctx, topic):
@@ -750,10 +762,8 @@ def _news_pipeline(ctx, text):
             if ns:
                 results, query = ns, q
                 break
-            if not results:
-                results, query = rs, q
         if not results:
-            return {"error": f"没搜到「{base_q}」的新闻"}
+            return {"error": f"媒体站里没搜到「{base_q}」的当日条目（不拿门户/百科充数）"}
         for r in results:
             url = str(r.get("url") or "")
             title = _clean(str(r.get("title") or ""))
@@ -768,7 +778,8 @@ def _news_pipeline(ctx, text):
                 except Exception:
                     page = {}
                 date = latest_date(str(page.get("context") or ""))
-            rows.append(f"- {title[:70]}（{date or '日期未标注'}）来源：{url}")
+            stamp = date or "日期未标注，可信度低"
+            rows.append(f"- {title[:70]}（{stamp}）来源：{url}")
             sources.append(url)
             if len(rows) >= 3:
                 break

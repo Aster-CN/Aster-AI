@@ -462,7 +462,11 @@ _FILLER_WORDS = ("帮我看看", "帮我查查", "帮我搜搜", "帮我查一�
                  "我想知道", "我想问", "想知道", "请问", "麻烦你", "麻烦", "帮我",
                  "你知道吗", "你知道", "告诉我", "给我看看", "给我", "看看", "查查",
                  "搜搜", "搜一下", "查一下", "搜索一下", "搜索", "说一下", "讲一下",
-                 "介绍一下", "了解一下", "一下")
+                 "介绍一下", "了解一下", "一下", "看一看", "瞧一瞧", "瞧瞧", "听听")
+
+# 称呼词只在句首剥离：句中的「星」可能是正经内容
+_ADDRESS_RE = re.compile(r"^\s*(?:aster|星)\s*[，,、:：\s]*", re.I)
+_PARTICLE_RE = re.compile(r"[吧呢啊呀哦嗯啦嘛咯]+$")
 
 
 def _keyword_query(text):
@@ -471,10 +475,13 @@ def _keyword_query(text):
     if not q:
         return ""
     q = re.sub(r"https?://\S+", " ", q)
+    q = _ADDRESS_RE.sub(" ", q)
+    q = re.sub(r"\baster\b", " ", q, flags=re.I)
     for w in _FILLER_WORDS:
         q = q.replace(w, " ")
     q = re.sub(r"[？?！!。，,、；;：:…~～\"'“”‘’（）()【】]+", " ", q)
     q = re.sub(r"\s+", " ", q).strip()
+    q = _PARTICLE_RE.sub("", q).strip()
     return q[:40]
 
 
