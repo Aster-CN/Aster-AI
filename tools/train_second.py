@@ -43,6 +43,7 @@ def main():
     ap.add_argument("--accum", type=int, default=16)
     ap.add_argument("--steps", type=int, default=0, help="只跑 N 步（0=跑满），用于试跑")
     ap.add_argument("--base", default=BASE)
+    ap.add_argument("--init-lora", default="", help="先把已有 LoRA 并进底座（基于现役模型继续训）")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
@@ -52,6 +53,12 @@ def main():
         args.base, torch_dtype=torch.bfloat16, local_files_only=True)
     model.config.use_cache = False
     model.gradient_checkpointing_enable()
+
+    if args.init_lora:
+        from peft import PeftModel
+        print("并入现役 LoRA:", args.init_lora, flush=True)
+        model = PeftModel.from_pretrained(model, args.init_lora)
+        model = model.merge_and_unload()
 
     cfg = LoraConfig(task_type="CAUSAL_LM", r=8, lora_alpha=16,
                      target_modules=["q_proj", "v_proj"],
