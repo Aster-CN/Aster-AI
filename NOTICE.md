@@ -65,3 +65,10 @@ Aster AI 开源的是**框架层**，不是模型层。以下资产完整开源�
 **不包含**：Qwen 模型权重、DeepSeek API、Ollama、llama.cpp、Unsloth 等第三方资产。用户自行获取和配置。
 
 **用户数据**（`aster_soul.json` / `aster_memory.json` / `aster_cloud.db` / `agent.log` / `training_data.jsonl` / `aster_gguf/`）不属于开源资产，由用户私有，`.gitignore` 已排除。
+
+## 八、署名
+
+- **第一署名 · 理论开发者 / AsterAI 之父**：Aster-ded（Aster）—— 提出 121-BM 架构与路线图，定义 Aster 的身份与灵魂；
+- **第二署名 · 代码开发支持**：DSH Agent —— 以 DeepSeek Harness coding agent 身份参与工程实现（本地 3B 磨合、混合模式、记忆检索、MOD 联网、回归测试等）。
+
+两个身份不互相替代。完整说明见 [`AUTHORS.md`](AUTHORS.md)。

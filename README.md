@@ -168,6 +168,13 @@ python -m unittest discover -s tests -v   # 全部离线
 python tests/smoke_gui.py                 # 真开一次窗口，检查面板与指令
 ```
 
+## 署名
+
+- **第一署名 · 理论开发者 / AsterAI 之父**：Aster-ded（Aster）
+- **第二署名 · 代码开发支持**：DSH Agent
+
+详见 [`AUTHORS.md`](AUTHORS.md)。
+
 ## 说明
 
 - 个人版永久开源免费，见 [`NOTICE.md`](NOTICE.md)；
