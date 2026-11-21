@@ -3349,6 +3349,7 @@ class AI_Agent:
 
     # 情绪类对话：3B 常回一句「我在，星。」就算完，冷得不像在听人说话
     _EMOTION_ASK = re.compile(r"(为什么|为何|怎么会|怎么才|是什么|啥是|如何|你觉得|你们认为|是不是|算不算|该不该)")
+
     _EMOTION = (
         (re.compile(r"(累|疲惫|乏了|困得)"), "累了就歇会儿，我在这儿。"),
         (re.compile(r"(难过|伤心|低落|委屈)"), "难受就说出来，我听着。"),
@@ -3373,6 +3374,20 @@ class AI_Agent:
             if pat.search(q):
                 return said
         return ""
+
+    # L1 陪伴：上一条是低落/害怕，这一条只是「嗯」「好点了吗」这类短回应时，接一句关心
+    _MOOD_ACK = re.compile(r"^(嗯|嗯嗯|好|好吧|还好|还行|没事|没事了|好些了|好点了|谢谢|知道了|行|可以|都行)[。！!…\s]*$")
+    _MOOD_WINDOW = 1800
+
+    def _mood_ack(self, text):
+        t = (text or "").strip()
+        if not self._MOOD_ACK.match(t):
+            return ""
+        mood, ts = getattr(self, "_last_mood", ("", 0.0))
+        if not mood or time.time() - ts > self._MOOD_WINDOW:
+            return ""
+        self._last_mood = ("", 0.0)
+        return "那就好。刚才你说的事我记着，要是又上来了，随时说给我听。"
 
     _WARM = ("我在这儿", "我在", "陪着你", "陪你", "听着", "说给我", "别憋",
              "歇会儿", "高兴", "慢慢说", "别撑着", "想说就说")
@@ -3620,6 +3635,11 @@ class AI_Agent:
             return "我是 Aster（星 AI）。"
         for pat, said in self._PLEASANTRY:
             if pat.match(qn) or pat.match(q):
+                # L1：凌晨说晚安，别只回一句「好梦」——先看见他还没睡这件事
+                if said == "晚安，星。好梦。" and now.tm_hour < 5:
+                    return "这会儿才睡。晚安，星，好梦。"
+                if said == "早安，星。" and now.tm_hour < 5:
+                    return "这个点还没睡呢。先躺下吧，早安。"
                 return said
         for pat, said in self._SMALLTALK:
             if pat.search(q):
@@ -3684,8 +3704,16 @@ class AI_Agent:
             # 情绪也不用模型现编：高兴要说「我也高兴」，难受要让人说下去
             emo = self._emotion_reply(text)
             if emo:
+                self._last_mood = (emo, time.time())
                 self.log("AI", emo)
                 self._push_history(text, emo)
+                self.finish_process(); return
+
+            # L1（陪伴）：刚才说了难受，这一句要是「嗯」「好点了吗」这种短回应，接一句关心
+            ack = self._mood_ack(text)
+            if ack:
+                self.log("AI", ack)
+                self._push_history(text, ack)
                 self.finish_process(); return
 
             # 上一轮的搜索词不能带到这一轮：不然「再看看玉溪市的」会拿北京的词去搜
