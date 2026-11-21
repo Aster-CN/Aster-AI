@@ -152,6 +152,22 @@ class PleasantryTest(unittest.TestCase):
         self.assertEqual(Bot()._quick_answer("谢谢你这段时间陪我聊了那么多"), "")
 
 
+class IdentityAskTest(unittest.TestCase):
+    """「你是谁」要有固定口径：模型会答成「我是 Aster，星。」+ 一句无关的“记不清”。"""
+
+    def test_basic_identity(self):
+        b = Bot()
+        self.assertEqual(b._quick_answer("你是谁"), "我是 Aster（星 AI）。")
+        self.assertEqual(b._quick_answer("你叫什么名字"), "我是 Aster（星 AI）。")
+        self.assertEqual(b._quick_answer("你到底是谁？"), "我是 Aster（星 AI）。")
+
+    def test_model_question_not_hijacked(self):
+        self.assertEqual(Bot()._quick_answer("你是什么模型"), "")
+
+    def test_feel_question_is_pleasantry(self):
+        self.assertEqual(Bot()._quick_answer("感觉怎么样"), "挺好的，安安静静的。")
+
+
 class TidySpeakerTest(unittest.TestCase):
     def test_speaker_label_stripped(self):
         f = core.AI_Agent._tidy_reply

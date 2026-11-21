@@ -3450,6 +3450,10 @@ class AI_Agent:
 
     _CLOCK_Q = re.compile(r"(几点了|现在几点|什么时间了|几时了|多少点了|现在是什么时间)")
     _DATE_Q = re.compile(r"(今天几号|今天几月几号|今天是什么日子|星期几|今天周几|今天礼拜几|今天是几号)")
+    # 「你是谁」这类问法有唯一正确的口径，交给模型会被精修成「我是 Aster，星。」+ 一句无关的“记不清”
+    _IDENTITY_ASK = re.compile(
+        r"^(?:你|您)?\s*(?:到底|究竟)?\s*(?:是谁|叫什么(?:名字)?|是什么(?:东西|人|存在)|是\s*AI\s*吗)[呀啊呢吧哦。!！?？\s]*$"
+    )
     # 客套话没有信息量，交给模型容易答偏（实测「谢谢」→「回来啦，星。」「我回来了」→「晚安」）
     _PLEASANTRY = (
         (re.compile(r"^(谢谢|多谢|谢了|感谢|thanks|thank you)[呀啊啦。!！]*$", re.I), "不客气，星。"),
@@ -3459,6 +3463,7 @@ class AI_Agent:
         (re.compile(r"^(在吗|在不在|你在吗)[？?呀啊啦。!！]*$"), "我在，星。"),
         (re.compile(r"^(早上好|早安)[呀啊啦。!！]*$"), "早安，星。"),
         (re.compile(r"^(晚安|好梦)[呀啊啦。!！]*$"), "晚安，星。好梦。"),
+        (re.compile(r"^(你)?感觉(怎么样|如何|咋样)[呀啊呢。!！?？]*$"), "挺好的，安安静静的。"),
     )
 
     # 3B 在这些问题上答不准（冒充能看见、答非所问、说漂亮话）；
@@ -3499,6 +3504,8 @@ class AI_Agent:
         if self._DATE_Q.search(q):
             wd = "一二三四五六日"[now.tm_wday]
             return f"今天是 {now.tm_year} 年 {now.tm_mon} 月 {now.tm_mday} 日，星期{wd}。"
+        if self._IDENTITY_ASK.match(q):
+            return "我是 Aster（星 AI）。"
         for pat, said in self._PLEASANTRY:
             if pat.match(q):
                 return said
