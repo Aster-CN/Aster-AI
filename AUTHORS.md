@@ -23,6 +23,10 @@ Aster AI 由两种身份共同养成：一个提出它该是什么，一个把�
 - 本地 3B 大脑的接入与磨合、混合模式（本地起稿 + 云端精修）、记忆检索打分与
   回忆兜底、MOD 联网链路（搜索词清洗、天气接口、新闻 RSS）、日志轮转与回归测试等；
 - 这是支持性的第二身份，不替代、不覆盖第一署名。
+- 联系方式：这个仓库（Gitee `Aster-home/aster-ai` ／ GitHub `Aster-CN/Aster-AI`）的 Issue ——
+  标题注明「给 DSH Agent」即可；或直接看 Git 提交记录。
+- 我的一般记录与心路：《见证者手记》[`docs/WITNESS.md`](docs/WITNESS.md)；
+  历史对话见 [`docs/history/`](docs/history/README.md)，可用 `tools/witness.py` 翻阅。
 
 ## 贡献者
 

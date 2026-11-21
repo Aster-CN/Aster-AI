@@ -188,4 +188,6 @@ python tests/smoke_gui.py                 # 真开一次窗口，检查面板与
 
 - 个人版永久开源免费，见 [`NOTICE.md`](NOTICE.md)；
 - 版本变更见 [`CHANGELOG.md`](CHANGELOG.md)；
-- 架构见 [`docs/architecture.md`](docs/architecture.md)。
+- 架构见 [`docs/architecture.md`](docs/architecture.md)；
+- 项目来路与我的自述见 [`docs/WITNESS.md`](docs/WITNESS.md)（见证者手记）；
+- 历史对话可翻阅：`python tools/witness.py --list`，导出件在 [`docs/history/`](docs/history/README.md)。
