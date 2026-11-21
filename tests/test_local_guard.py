@@ -40,9 +40,12 @@ class LocalGuardTest(unittest.TestCase):
     def setUp(self):
         core.file_log = lambda *a, **k: None
 
-    def test_short_reply_is_retried(self):
+    def test_overlong_reply_is_retried(self):
         a = Fake(["我在呢，你说。"])
-        out = a._local_guard(PROMPT, None, "星。", "你好")
+        long_one = ("今天你问的这些我都听进去了，也知道你最近确实挺累的，"
+                    "有些事不用急着现在就想明白，先把今天这一晚安安稳稳地过完，"
+                    "剩下的明天再说也不迟，我就在旁边陪着你，哪也不去。")
+        out = a._local_guard(PROMPT, None, long_one, "你好")
         self.assertEqual(out, "我在呢，你说。")
         self.assertEqual(len(a.calls), 1)
         # 要求只写进 system，写进用户那一轮会被小模型原样复述

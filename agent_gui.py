@@ -1734,8 +1734,8 @@ def _enable_dpi():
 
 class AI_Agent:
     # 回复长度上下限：全项目只此一处定义，提示词、质检、协议都引用它
-    REPLY_MIN = 5      # 少于 5 字不算回答（「是。」这类一律重试）
-    REPLY_MAX = 30     # 陪伴型方向：一句说完，不铺陈
+    REPLY_MIN = 1      # 下限放到能只说「嗯」：不再逼着模型把话说长
+    REPLY_MAX = 60     # 上限 60 字：允许两句，但不要长篇
 
     def __init__(self, root):
         self.root = root

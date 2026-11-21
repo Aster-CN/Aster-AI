@@ -39,40 +39,40 @@ PROMPT = "时间:2026-11-21 21:00\n记忆:\n历史:\n用户: 今天有点累"
 
 class LimitsTest(unittest.TestCase):
     def test_single_source_of_truth(self):
-        self.assertEqual(core.AI_Agent.REPLY_MIN, 5)
-        self.assertEqual(core.AI_Agent.REPLY_MAX, 30)
+        self.assertEqual(core.AI_Agent.REPLY_MIN, 1)
+        self.assertEqual(core.AI_Agent.REPLY_MAX, 60)
         self.assertEqual(core.AI_Agent._COOP_MAX_CHARS, core.AI_Agent.REPLY_MAX)
         self.assertEqual(core.AI_Agent._PROTOCOL_MAX_CHARS, core.AI_Agent.REPLY_MAX)
 
     def test_local_system_states_the_range(self):
         a = Fake()
         text = a._local_system(None)
-        self.assertIn("5到30个字", text)
+        self.assertIn("1到60个字", text)
 
     def test_coop_system_states_the_range(self):
         a = Fake()
-        self.assertIn("5到30个字", a._coop_system())
+        self.assertIn("1到60个字", a._coop_system())
 
     def test_protocol_system_states_the_range(self):
         a = Fake()
-        self.assertIn("不超过30字", a._protocol_system())
+        self.assertIn("不超过60字", a._protocol_system())
 
 
 @SILENT
 class GuardLengthTest(unittest.TestCase):
-    def test_too_short_goes_to_retry(self):
-        a = Fake(local=["今天也安安静静的，我在。"])
-        out = a._local_guard("时间:2026-11-21 21:00\n记忆:\n历史:\n用户: 随便说说吧",
-                             None, "是。", "随便说说吧")
-        self.assertEqual(out, "今天也安安静静的，我在。")
-        self.assertIn("至少写5个字", a.calls[0][2])
+    def test_single_char_is_allowed_now(self):
+        a = Fake()
+        out = a._local_guard("时间:2026-11-21 21:00\n记忆:\n历史:\n用户: 嗯",
+                             None, "嗯", "嗯")
+        self.assertEqual(out, "嗯")
+        self.assertEqual(a.calls, [])
 
     def test_too_long_goes_to_retry(self):
-        long_one = "今天你辛苦了，累就先歇会儿，别急着把剩下的事都想完，慢慢来就好。"
+        long_one = "今天你辛苦了，累就先歇会儿，别急着把剩下的事都想完，慢慢来就好。" + "路还长，别一个人扛着。" * 3
         a = Fake(local=["累了就歇会儿，我在这儿。"])
         out = a._local_guard(PROMPT, None, long_one, "今天有点累")
         self.assertEqual(out, "累了就歇会儿，我在这儿。")
-        self.assertIn("30字以内", a.calls[0][2])
+        self.assertIn("60字以内", a.calls[0][2])
 
     def test_in_range_answer_passes_without_retry(self):
         a = Fake()
@@ -85,7 +85,7 @@ class GuardLengthTest(unittest.TestCase):
 class AuditLengthTest(unittest.TestCase):
     def test_protocol_rejects_over_limit(self):
         a = Fake()
-        bad = a._protocol_audit("星，今天你辛苦了。" + "一路走来也不容易，" * 3,
+        bad = a._protocol_audit("星，今天你辛苦了。" + "一路走来也不容易，" * 8,
                                 "今天辛苦了。", PROMPT)
         self.assertIn("超出协议篇幅", bad)
 
