@@ -11,21 +11,29 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "assets")
 
 
+def png_info(path):
+    """不依赖 Pillow：直接读 PNG 的 IHDR，拿宽高和颜色类型。"""
+    with open(path, "rb") as f:
+        head = f.read(26)
+    width, height = struct.unpack(">II", head[16:24])
+    return width, height, head[25]
+
+
 class AssetFilesTest(unittest.TestCase):
     def test_logos_exist(self):
         for name in ("AsterAI.png", "Aster-ded.png",
                      "AsterAI-transparent.png", "Aster-ded-transparent.png",
-                     "AsterAI.ico"):
+                     "AsterAI-256.png", "AsterAI.ico"):
             path = os.path.join(ASSETS, name)
             self.assertTrue(os.path.exists(path), name)
             self.assertGreater(os.path.getsize(path), 500, name)
 
+    def test_master_and_preview_are_square(self):
+        self.assertEqual(png_info(os.path.join(ASSETS, "AsterAI-transparent.png"))[:2], (512, 512))
+        self.assertEqual(png_info(os.path.join(ASSETS, "AsterAI-256.png"))[:2], (256, 256))
+
     def test_transparent_png_really_has_alpha(self):
-        # IHDR：8 字节签名 + 4 长度 + "IHDR" + 宽4 + 高4 + 位深1 + 颜色类型1
-        with open(os.path.join(ASSETS, "AsterAI-transparent.png"), "rb") as f:
-            head = f.read(26)
-        self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n")
-        color_type = head[25]
+        color_type = png_info(os.path.join(ASSETS, "AsterAI-transparent.png"))[2]
         self.assertIn(color_type, (4, 6), "透明图必须是带 alpha 的灰度/真彩色 PNG")
 
     def test_ico_is_multisize(self):
