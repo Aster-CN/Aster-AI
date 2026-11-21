@@ -2220,6 +2220,91 @@ class AI_Agent:
             return text[idx + 4:].strip()[:600]
         return text[3:].strip()[:600] if text.startswith("用户:") else ""
 
+    # ---- 混合模式·合作 ----
+    # 实测「本地起稿、云端润色」会把草稿的错误和长度一起带过去（_polish_system 里
+    # 「长度与草稿相近，最多长三成」等于把上游的长度硬锚死）。改成：云端主写得体的一版，
+    # 本地只当质检员（问句结尾/客服腔/编造的数和往事/太长），不合格就让云端带着原因重写。
+    _COOP_AUDIT_WORDS = ("有什么可以帮", "很高兴为您", "希望对你有所帮助", "以上内容", "总结一下")
+    _COOP_MAX_CHARS = 120
+
+    def _history_line(self, prompt):
+        """取【历史:】那段（最近两轮），给云端当语境。"""
+        text = prompt or ""
+        i = text.find("\n历史:")
+        if i < 0:
+            return ""
+        rest = text[i + 4:]
+        for stop in ("\n外部资料:", "\n用户:"):
+            j = rest.find(stop)
+            if j >= 0:
+                rest = rest[:j]
+                break
+        return rest.strip()[:400]
+
+    def _coop_system(self):
+        return ("你是 Aster（星 AI），只服务星一个用户。直接给答案，一到三句，说完就停；"
+                "不分段、不列清单、不用小标题；不用客服腔（不说「有什么可以帮您」「很高兴为您」）；"
+                "称呼用「你」，需要时叫「星」，不要用「您」；"
+                "只用【记忆】里写的内容和你确定的事实：记忆没写过的往事一律不编，不确定就说记不清；"
+                "给了【资料】时，只写资料里出现的数字/日期/气温，末尾用资料里的链接写「来源：链接」；"
+                "不要以问句结尾。只输出正文，不要解释、不要前缀。")
+
+    def _coop_body(self, prompt):
+        parts = []
+        mem = self._memory_line(prompt)
+        if mem:
+            parts.append(f"【记忆】{mem}")
+        hist = self._history_line(prompt)
+        if hist:
+            parts.append(f"【最近对话】{hist}")
+        mat = self._material_line(prompt)
+        if mat:
+            parts.append(f"【资料】{mat[:1500]}")
+        parts.append("【语气样例】" + "；".join(f"「{x}」" for x in self.STYLE_EXAMPLES[:3]))
+        parts.append(f"【用户刚才说】{self._user_line(prompt)}")
+        return "\n".join(parts)
+
+    def _coop_audit(self, text, prompt):
+        """合作稿的质检：返回问题列表，空列表＝通过。"""
+        t = (text or "").strip()
+        bad = []
+        if len(t) < 4:
+            bad.append("太短")
+        if len(t) > self._COOP_MAX_CHARS:
+            bad.append("太长")
+        if t.rstrip().endswith(("？", "?")):
+            bad.append("问句结尾")
+        if "您" in t:
+            bad.append("用了您")
+        if "\n" in t:
+            bad.append("分成了多段")
+        if any(w in t for w in self._COOP_AUDIT_WORDS):
+            bad.append("客服腔")
+        if self._is_meta_reply(t):
+            bad.append("复述了要求")
+        mat = self._material_line(prompt)
+        if mat and self._ungrounded(t, mat):
+            bad.append("编了资料里没有的数字")
+        return bad
+
+    def _coop_try(self, prompt, system=None):
+        """云端主写 + 本地质检；不合格带着原因重写一次。返回 (答案, 标签) 或 (None, "")。"""
+        ans = (self.chat_req("cloud", self._coop_body(prompt), self._coop_system()) or "").strip()
+        ans = self._tidy_reply(self._strip_tail_question(ans))
+        problems = self._coop_audit(ans, prompt)
+        if not problems:
+            return ans, "hybrid·合作"
+        file_log("混合", f"合作稿不合格({'、'.join(problems)})，让云端重写一次")
+        body = (self._coop_body(prompt)
+                + f"\n【上一版】{ans[:300]}"
+                + f"\n【上一版的问题】{'、'.join(problems)}；请重写，只输出正文。")
+        again = (self.chat_req("cloud", body, self._coop_system()) or "").strip()
+        again = self._tidy_reply(self._strip_tail_question(again))
+        if again and not self._coop_audit(again, prompt):
+            return again, "hybrid·合作(重写)"
+        file_log("混合", f"合作重写仍不合格，回落本地草稿: {(again or ans)[:40]!r}")
+        return None, ""
+
     def _polish_ok(self, draft, out):
         """精修结果太短、太长、或又变成客服腔，就退回草稿。"""
         o = (out or "").strip()
@@ -2351,7 +2436,7 @@ class AI_Agent:
         return out
 
     def _hybrid_chat(self, prompt, system=None):
-        """本地生成，云端精修，然后输出；云端不参与从零作答。"""
+        """合作模式：云端主写（带记忆/资料/语气样例），本地只做质检；云端不可用时回落地草木稿。"""
         # 例外：带外部资料（联网 MOD）时，3B 抄不住数字和人名，直接交云端答更靠谱
         if "\n外部资料:" in (prompt or ""):
             # 可选的「资料精修」：本地先照资料起一版，云端只按资料修措辞；
@@ -2378,6 +2463,14 @@ class AI_Agent:
                 return self._cloud_answer(prompt, system), "hybrid·资料直答"
             except Exception as e:
                 file_log("混合", f"云端直答失败，回落本地: {e}")
+        if self.soul.get("hybrid_coop", True):
+            try:
+                ans, tag = self._coop_try(prompt, system)
+            except Exception as e:
+                file_log("混合", f"合作模式云端失败，回落本地草稿: {e}")
+                ans, tag = None, ""
+            if ans:
+                return ans, tag
         try:
             draft = (self.chat_req("local", self._local_prompt(prompt),
                                    self._local_system(system)) or "").strip()
@@ -3255,6 +3348,7 @@ class AI_Agent:
         return f"{t.rstrip('。；; ')}。（来源：{m.group(0)}）"
 
     # 情绪类对话：3B 常回一句「我在，星。」就算完，冷得不像在听人说话
+    _EMOTION_ASK = re.compile(r"(为什么|为何|怎么会|怎么才|是什么|啥是|如何|你觉得|你们认为|是不是|算不算|该不该)")
     _EMOTION = (
         (re.compile(r"(累|疲惫|乏了|困得)"), "累了就歇会儿，我在这儿。"),
         (re.compile(r"(难过|伤心|低落|委屈)"), "难受就说出来，我听着。"),
@@ -3271,6 +3365,9 @@ class AI_Agent:
     def _emotion_reply(cls, question):
         q = question or ""
         if len(q) > 20:
+            return ""
+        # 「人为什么会害怕改变」这种是在问看法，不是在说自己怕——别用情绪模板糊过去
+        if cls._EMOTION_ASK.search(q):
             return ""
         for pat, said in cls._EMOTION:
             if pat.search(q):

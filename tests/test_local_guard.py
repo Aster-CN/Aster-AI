@@ -9,7 +9,7 @@ class Fake(core.AI_Agent):
     """不跑 __init__，只替换 chat_req。"""
 
     def __init__(self, replies):
-        self.soul = {}
+        self.soul = {"hybrid_coop": False}
         self._replies = list(replies)
         self.calls = []
 

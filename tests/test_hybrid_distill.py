@@ -31,7 +31,7 @@ def make_agent(replies=None, raise_for=(), soul=None):
     """不建窗口的 AI_Agent 替身：只装混合模式/蒸馏用得到的东西。"""
     a = core.AI_Agent.__new__(core.AI_Agent)
     a.soul = {"local_ready": True, "backends": {"cloud": {"api_key": "k", "model": "m"}},
-              "hybrid_polish": True, "mod_distill": True, "mod_polish": True}
+              "hybrid_polish": True, "mod_distill": True, "mod_polish": True, "hybrid_coop": False}
     a.soul.update(soul or {})
     a.memory = {}
     a.calls = []
