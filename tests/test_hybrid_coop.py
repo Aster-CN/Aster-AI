@@ -135,5 +135,25 @@ class CoopBodyTest(unittest.TestCase):
         self.assertNotIn("【草稿】", body)
 
 
+class StrategyTest(unittest.TestCase):
+    def _a(self, soul):
+        a = Fake()
+        a.soul = soul
+        return a
+
+    def test_default_is_coop(self):
+        self.assertEqual(self._a({})._hybrid_strategy(), "coop")
+
+    def test_explicit_draft(self):
+        self.assertEqual(self._a({"hybrid_strategy": "draft"})._hybrid_strategy(), "draft")
+
+    def test_legacy_bool_still_works(self):
+        self.assertEqual(self._a({"hybrid_coop": False})._hybrid_strategy(), "draft")
+        self.assertEqual(self._a({"hybrid_coop": True})._hybrid_strategy(), "coop")
+
+    def test_unknown_value_falls_back(self):
+        self.assertEqual(self._a({"hybrid_strategy": "nonsense"})._hybrid_strategy(), "coop")
+
+
 if __name__ == "__main__":
     unittest.main()

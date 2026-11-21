@@ -2435,6 +2435,13 @@ class AI_Agent:
         file_log("混合", "接地重答仍不接地，保留第一次答案")
         return out
 
+    def _hybrid_strategy(self):
+        """混合模式走哪条路：coop＝云端主写、本地质检；draft＝本地起稿、云端精修（对照组）。"""
+        mode = str(self.soul.get("hybrid_strategy") or "").strip().lower()
+        if mode in ("coop", "draft"):
+            return mode
+        return "coop" if self.soul.get("hybrid_coop", True) else "draft"
+
     def _hybrid_chat(self, prompt, system=None):
         """合作模式：云端主写（带记忆/资料/语气样例），本地只做质检；云端不可用时回落地草木稿。"""
         # 例外：带外部资料（联网 MOD）时，3B 抄不住数字和人名，直接交云端答更靠谱
@@ -2463,7 +2470,7 @@ class AI_Agent:
                 return self._cloud_answer(prompt, system), "hybrid·资料直答"
             except Exception as e:
                 file_log("混合", f"云端直答失败，回落本地: {e}")
-        if self.soul.get("hybrid_coop", True):
+        if self._hybrid_strategy() == "coop":
             try:
                 ans, tag = self._coop_try(prompt, system)
             except Exception as e:
