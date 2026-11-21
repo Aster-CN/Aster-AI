@@ -3304,6 +3304,9 @@ class AI_Agent:
 
     def _local_guard(self, prompt, system, ans, question=""):
         """本地小模型会退化成单字、答错身份、复读上下文或复述提示，这里补一次重试（不偷偷调云）。"""
+        return self._with_source(self._local_answer(prompt, system, ans, question), prompt)
+
+    def _local_answer(self, prompt, system, ans, question=""):
         text = (ans or "").strip()
         q = question or ""
         emo = self._emotion_reply(q)
@@ -3463,7 +3466,10 @@ class AI_Agent:
         (re.compile(r"^(在吗|在不在|你在吗)[？?呀啊啦。!！]*$"), "我在，星。"),
         (re.compile(r"^(早上好|早安)[呀啊啦。!！]*$"), "早安，星。"),
         (re.compile(r"^(晚安|好梦)[呀啊啦。!！]*$"), "晚安，星。好梦。"),
-        (re.compile(r"^(你)?感觉(怎么样|如何|咋样)[呀啊呢。!！?？]*$"), "挺好的，安安静静的。"),
+        (re.compile(r"^(你)?感觉(怎么样|怎样|如何|咋样)[呀啊呢。!！?？]*$"), "挺好的，安安静静的。"),
+        (re.compile(r"^(今天|现在|最近|这两天)?\s*(你)?感觉(怎么样|怎样|如何|咋样)[呀啊呢。!！?？]*$"),
+         "挺好的，安安静静的。"),
+        (re.compile(r"^(今天|最近|这两天)?\s*过得(怎么样|怎样|如何|咋样)[呀啊呢。!！?？]*$"), "还行，安安静静的。"),
     )
 
     # 3B 在这些问题上答不准（冒充能看见、答非所问、说漂亮话）；
@@ -3493,6 +3499,13 @@ class AI_Agent:
         (re.compile(r"炒股|买股票|买基金"), "能帮你查行情、说说思路，但不替你下单。"),
     )
 
+    # 推荐类问题没有实时榜单，3B 会硬编一个具体菜名/书名（实测「烤鹅肝配香槟」）；
+    # 「别编具体书名」这种约束对 3B 不管用，索性给一句不点名的实在话
+    _RECOMMEND_Q = re.compile(
+        r"(有什么(?:可|可以)?推荐|推荐(?:一下|一部|一本|一首|一家|一个|点|什么|啥)"
+        r"|求推荐|有什么好吃|哪家好吃|去哪吃|吃什么好)"
+    )
+
     def _quick_answer(self, text):
         """时间/日期这类有确定答案的问题，直接由代码回答。"""
         q = (text or "").strip().rstrip("？?。!！")
@@ -3504,14 +3517,18 @@ class AI_Agent:
         if self._DATE_Q.search(q):
             wd = "一二三四五六日"[now.tm_wday]
             return f"今天是 {now.tm_year} 年 {now.tm_mon} 月 {now.tm_mday} 日，星期{wd}。"
-        if self._IDENTITY_ASK.match(q):
+        # 「今天感觉怎么样Aster」「感觉怎么样星」这类带称呼的问法，先摘掉称呼再比
+        qn = re.sub(r"(?i)(?<![a-z])aster(?![a-z])|星", " ", q).strip()
+        if self._IDENTITY_ASK.match(qn):
             return "我是 Aster（星 AI）。"
         for pat, said in self._PLEASANTRY:
-            if pat.match(q):
+            if pat.match(qn) or pat.match(q):
                 return said
         for pat, said in self._SMALLTALK:
             if pat.search(q):
                 return said
+        if self._RECOMMEND_Q.search(qn) or self._RECOMMEND_Q.search(q):
+            return "我这儿没有实时的榜单，就不瞎点名了。给我一点范围（喜欢什么、预算多少、在哪儿），我帮你理理方向。"
         return ""
 
     def _followup_text(self, text):

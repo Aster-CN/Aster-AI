@@ -251,3 +251,47 @@ class ProcessShortcutTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class RecommendTest(unittest.TestCase):
+    """推荐类问题不许编具体菜名/书名，给一句不点名的实在话。"""
+
+    def test_food_recommend(self):
+        said = Bot()._quick_answer("今天有什么推荐的美食")
+        self.assertIn("没有实时的榜单", said)
+        self.assertNotIn("鹅肝", said)
+
+    def test_other_recommend(self):
+        self.assertIn("没有实时的榜单", Bot()._quick_answer("推荐一部科幻电影"))
+
+    def test_not_hijacked(self):
+        self.assertEqual(Bot()._quick_answer("推荐是什么意思"), "")
+
+
+class LocalGuardSourceTest(unittest.TestCase):
+    """本地照资料答完常常漏掉来源，_local_guard 出口要自动补。"""
+
+    def test_source_appended(self):
+        prompt = ("时间:x\n外部资料:\n【联网天气预报】数据来源：open-meteo.com\n"
+                  "（https://open-meteo.com）\n用户:今天天气如何")
+        with mock.patch.object(core, "file_log", lambda *a, **k: None):
+            out = Bot()._local_guard(prompt, "sys", "小毛雨、8~15℃。", "今天天气如何")
+        self.assertIn("来源：https://open-meteo.com", out)
+
+    def test_no_material_untouched(self):
+        with mock.patch.object(core, "file_log", lambda *a, **k: None):
+            out = Bot()._local_guard("时间:x\n用户:今天有点累", "sys", "累了就歇会儿，我在这儿。", "今天有点累")
+        self.assertEqual(out, "累了就歇会儿，我在这儿。")
+
+class AddressSuffixTest(unittest.TestCase):
+    """「今天感觉怎么样Aster」这类带称呼的问法，要能认出来。"""
+
+    def test_feel_with_address(self):
+        b = Bot()
+        self.assertEqual(b._quick_answer("今天感觉怎么样Aster"), "挺好的，安安静静的。")
+        self.assertEqual(b._quick_answer("今天感觉怎样Aster"), "挺好的，安安静静的。")
+
+    def test_recent_still_works(self):
+        self.assertEqual(Bot()._quick_answer("最近怎么样"), "还行，安安静静的。")
+
+    def test_recommend_with_particle(self):
+        self.assertIn("没有实时的榜单", Bot()._quick_answer("有什么推荐的书呢"))
