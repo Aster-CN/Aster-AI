@@ -38,8 +38,28 @@ def app_version():
     return m.group(1)
 
 
+def _rmtree(path):
+    """删目录；Windows 上只读文件会挡删除（WinError 5），先去掉只读再删。"""
+    def onerror(func, target, exc):
+        try:
+            os.chmod(target, 0o666)
+            func(target)
+        except Exception:
+            pass
+    shutil.rmtree(path, onerror=onerror)
+
+
+def _copy(src, dst):
+    """复制后清掉只读位，否则下次构建删不掉（素材图常带 ReadOnly）。"""
+    shutil.copy2(src, dst)
+    try:
+        os.chmod(dst, 0o666)
+    except Exception:
+        pass
+
+
 def build():
-    shutil.rmtree(APP, ignore_errors=True)
+    _rmtree(APP)
     subprocess.run([sys.executable, "-m", "PyInstaller", SPEC, "--noconfirm", "--clean"],
                    cwd=ROOT, check=True)
 
@@ -50,18 +70,24 @@ def stage():
     for name in APP_FILES:
         src = os.path.join(ROOT, name)
         if os.path.exists(src):
-            shutil.copy2(src, os.path.join(APP, name))
+            _copy(src, os.path.join(APP, name))
     for name in APP_DIRS:
         src = os.path.join(ROOT, name)
         if os.path.isdir(src):
             dst = os.path.join(APP, name)
             shutil.copytree(src, dst, dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns("__pycache__", ".testtmp", ".*"))
+    for base, dirs, files in os.walk(APP):
+        for f in files:
+            try:
+                os.chmod(os.path.join(base, f), 0o666)
+            except Exception:
+                pass
     # 别把 __pycache__ / .testtmp 带进发布包
     for base, dirs, _files in os.walk(APP):
         for d in list(dirs):
             if d in ("__pycache__", ".testtmp"):
-                shutil.rmtree(os.path.join(base, d), ignore_errors=True)
+                _rmtree(os.path.join(base, d))
                 dirs.remove(d)
 
 
