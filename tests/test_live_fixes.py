@@ -46,6 +46,9 @@ class FileLogTest(unittest.TestCase):
         f.start()
         self.addCleanup(f.stop)
         self.addCleanup(shutil.rmtree, self.dir, True)
+        # 计数是模块级的，别让别的用例写的行数影响这里的自动轮转
+        core._LOG_WRITES[0] = 0
+        self.addCleanup(lambda: core._LOG_WRITES.__setitem__(0, 0))
 
     def test_append_keeps_whole_session(self):
         # 旧实现每写一次就把文件砍到 50 行，两轮就把整场会话冲掉

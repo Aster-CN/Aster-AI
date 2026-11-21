@@ -596,6 +596,12 @@ _WMO = {0: "晴", 1: "大部晴", 2: "多云", 3: "阴", 45: "雾", 48: "雾凇"
         80: "小阵雨", 81: "阵雨", 82: "强阵雨", 85: "小阵雪", 86: "阵雪",
         95: "雷阵雨", 96: "雷阵雨伴冰雹", 99: "强雷雨伴冰雹"}
 _CITY_RE = re.compile(r"([\u4e00-\u9fff]{2,8}?)(?:的)?(?:明天|今天|后天|未来)?(?:天气|气温|温度)")
+# 「看看玉溪市的天气」会把「看看玉溪市」整段当成地名，先剥掉这些口头动词/时间词
+_LEAD_WORDS = re.compile(r"^(?:帮我|帮忙|请问|麻烦|想|一下|看|查|搜|找|瞧|听|说|告诉|了解|知道)+")
+_TIME_WORDS = re.compile(r"^(?:明天|今天|今日|昨天|后天|未来|现在|目前|这几|最近|本周|这两天)+")
+_CITY_TAIL = ("市", "县")
+# 没说出城市时按网络出口粗定位，只用来给天气填个默认地点
+_IP_API = "http://ip-api.com/json/?lang=zh-CN&fields=status,country,regionName,city"
 _GEO_API = "https://geocoding-api.open-meteo.com/v1/search?name={q}&count=1&language=zh&format=json"
 _FC_API = ("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
@@ -610,31 +616,69 @@ def _get_json(ctx, url, timeout=10):
     return json.loads(resp.text or "{}")
 
 
+def _city_name(text):
+    """从「看看玉溪市的天气」里抠出「玉溪」；抠不出（只问了天气）返回空串。"""
+    raw = _ADDRESS.sub(" ", _clean(text or ""))
+    raw = re.sub(r"(?i)\baster\b", " ", raw)
+    m = _CITY_RE.search(raw)
+    if not m:
+        return ""
+    city = _clean(_PUNCT.sub(" ", m.group(1)))
+    for _ in range(6):                      # 「帮我查查明天北京的」要一层层剥
+        before = city
+        city = _LEAD_WORDS.sub("", city).strip("的 ")
+        city = _TIME_WORDS.sub("", city).strip("的 ")
+        if city == before:
+            break
+    city = _clean(city).strip("的 ")
+    if len(city) > 2 and city.endswith(_CITY_TAIL):
+        city = city[:-1]                    # geocoding 更认「玉溪」而不是「玉溪市」
+    if len(city) < 2 or city in ("天气", "气温", "温度", "这里", "那里", "今天", "明天"):
+        return ""
+    return city
+
+
+def _ip_city(ctx):
+    """没说出城市时按网络出口猜一个（ip-api）。拿不到就返回空串。"""
+    try:
+        data = _get_json(ctx, _IP_API, timeout=6)
+    except Exception:
+        return ""
+    if str(data.get("status") or "") != "success":
+        return ""
+    city = str(data.get("city") or "").strip()
+    return city if len(city) >= 2 else ""
+
+
 def _weather_pipeline(ctx, text):
     """天气走气象接口：网页大多是 JS 渲染，抓正文只剩导航。"""
-    m = _CITY_RE.search(text or "")
-    if not m:
-        return None
-    city = m.group(1).strip("的 ")
-    city = re.sub(r"^(明天|今天|后天|未来|现在|目前|这几|最近)+", "", city).strip("的 ")
-    if not city or city in ("明天", "今天", "后天", "未来", "这几", "最近"):
-        return None
+    city = _city_name(text)
+    guessed = False
+    if not city:
+        city = _ip_city(ctx)
+        guessed = bool(city)
+        if not city:
+            ctx.log("net_read", f"天气：没听出城市，也没拿到 IP 定位，跳过接口（{str(text)[:30]!r}）")
+            return None
     try:
         geo = _get_json(ctx, _GEO_API.format(q=urllib.parse.quote(city)))
         hits = geo.get("results") or []
         if not hits:
+            ctx.log("net_read", f"天气：地名接口没查到「{city}」，这一轮不走接口")
             return None
         lat, lon = hits[0]["latitude"], hits[0]["longitude"]
         name = hits[0].get("name") or city
         fc = _get_json(ctx, _FC_API.format(lat=lat, lon=lon))
-    except Exception:
+    except Exception as e:
+        ctx.log("net_read", f"天气：接口失败（{e}），这一轮不走接口")
         return None
     daily = fc.get("daily") or {}
     days = daily.get("time") or []
     if not days:
         return None
     labels = ("今天", "明天", "后天")
-    lines = [f"【联网天气预报】数据来源：open-meteo.com（{name}）"]
+    how = "，按你的网络位置" if guessed else ""
+    lines = [f"【联网天气预报】数据来源：open-meteo.com（{name}{how}）"]
     for i, day in enumerate(days[:3]):
         code = (daily.get("weather_code") or [None] * 3)[i]
         hi = (daily.get("temperature_2m_max") or [None] * 3)[i]
@@ -648,7 +692,7 @@ def _weather_pipeline(ctx, text):
         return None
     lines.append("（预报来自公开气象模型，只能当参考）")
     block = "\n".join(lines)
-    note = f"🌦️ 已取「{name}」三天预报（open-meteo）"
+    note = f"🌦️ 已取「{name}」三天预报（open-meteo{'，按 IP 定位' if guessed else ''}）"
     return {"context": block, "sources": [f"https://open-meteo.com/"], "question": text, "note": note}
 
 
@@ -656,8 +700,44 @@ _NEWS_SITES = ("cctv.com", "chinanews.com.cn", "people.com.cn", "news.cn",
                "thepaper.cn", "sina.com.cn", "163.com", "ifeng.com", "36kr.com")
 # 门户首页靠 JS 渲染，抓正文只剩导航；RSS 里是当天真实条目，还带发布时间
 _NEWS_RSS = ("https://www.chinanews.com.cn/rss/scroll-news.xml",
-             "https://www.chinanews.com.cn/rss/china.xml")
-_NEWS_JUNK_TITLE = ("黄历", "万年历", "热榜", "官网", "首页", "下载", "字典", "词典")
+             "https://www.chinanews.com.cn/rss/china.xml",
+             "https://www.chinanews.com.cn/rss/world.xml",
+             "https://www.chinanews.com.cn/rss/society.xml")
+_NEWS_JUNK_TITLE = ("黄历", "万年历", "热榜", "官网", "首页", "下载", "字典", "词典",
+                    "频道", "滚动", "专题", "客户端", "直播", "新闻联播", "节目单")
+# 用户点名要某家媒体时先试它自己的站；没公开 RSS 的就只能站内搜，搜不到要如实说
+_OUTLETS = (("央视", "cctv.com"), ("cctv", "cctv.com"), ("新华", "news.cn"),
+            ("人民网", "people.com.cn"), ("澎湃", "thepaper.cn"))
+_OUTLET_NAMES = {"cctv.com": "央视网", "news.cn": "新华网",
+                 "people.com.cn": "人民网", "thepaper.cn": "澎湃新闻"}
+_ARTICLE_PATH = re.compile(r"/(?:ARTI)?[A-Za-z0-9_]{6,}\.s?html?$", re.I)
+
+
+def _outlet(text):
+    """「今天的央视新闻」→ cctv.com；没点名返回空串。"""
+    low = (text or "").lower()
+    for name, domain in _OUTLETS:
+        if name in low:
+            return domain
+    return ""
+
+
+def _looks_like_article(url):
+    """频道首页/栏目页不算文章：要路径够深、结尾是文章文件、文件名带编号。"""
+    try:
+        path = urllib.parse.urlsplit(str(url)).path or ""
+    except ValueError:
+        return False
+    segs = [s for s in path.split("/") if s]
+    if len(segs) < 2:
+        return False
+    last = segs[-1].lower()
+    if last in ("index.html", "index.htm", "index.shtml", "default.shtml", "default.html"):
+        return False
+    if not last.endswith((".html", ".htm", ".shtml")):
+        return False
+    stem = last.rsplit(".", 1)[0]
+    return bool(re.search(r"\d{5,}", stem)) or stem.lower().startswith("arti")
 
 
 def _get_text(ctx, url, timeout=10):
@@ -716,6 +796,7 @@ def _news_topic(text):
     topic = re.sub(r"(?i)\baster\b", " ", topic)
     topic = _PUNCT.sub(" ", topic)
     topic = re.sub(r"(新闻|要闻|头条)", " ", topic)
+    topic = re.sub(r"(?i)(央视网|央视|cctv|新华网|新华|人民网|澎湃新闻|澎湃)", " ", topic)
     topic = re.sub(r"(帮我查|帮我搜|查一下|搜一下|查查|搜索一下|搜索|"
                    r"看一看|瞧一瞧|瞧瞧|看看|听听|说说|一下)", " ", topic)
     topic = _clean(topic)
@@ -748,15 +829,21 @@ def _news_pipeline(ctx, text):
     """新闻查询：优先读新闻站 RSS 的当日条目，退化回站内搜索。"""
     st = ctx.settings or {}
     topic = _news_topic(text)
+    outlet = _outlet(text)
     rows, sources = [], []
+    subst = ""
     rss_rows, rss_src = _news_from_rss(ctx, topic)
-    if rss_rows:
+    # RSS 只有中新网的源：用户点名别家媒体时不拿中新网冒充
+    if rss_rows and (not outlet or outlet.endswith("chinanews.com.cn")):
         rows, sources = rss_rows, rss_src
     query, results = "", []
     if not rows:
         base_q = f"{topic} 最新" if topic else "今日新闻"
-        cands = [base_q] + [f"{base_q} site:{d}" for d in
-                            ("news.cctv.com", "www.chinanews.com.cn", "news.cn")]
+        cands = []
+        if outlet:
+            cands.append(f"{base_q} site:{outlet}")
+        cands += [base_q] + [f"{base_q} site:{d}" for d in
+                             ("news.cctv.com", "www.chinanews.com.cn", "news.cn")]
         for q in cands:
             try:
                 rs = _search(ctx, q, max(6, int(st.get("search_results", 5) or 5)))
@@ -766,11 +853,25 @@ def _news_pipeline(ctx, text):
                 continue
             ns = [r for r in rs if any(
                 d in urllib.parse.urlsplit(str(r.get("url") or "")).netloc.lower() for d in _NEWS_SITES)]
+            ns = [r for r in ns if _looks_like_article(r.get("url"))]
             if ns:
                 results, query = ns, q
                 break
         if not results:
-            return {"error": f"媒体站里没搜到「{base_q}」的当日条目（不拿门户/百科充数）"}
+            if outlet:
+                who = _OUTLET_NAMES.get(outlet, outlet)
+                if not rss_rows:
+                    rss_rows, rss_src = _news_from_rss(ctx, topic)
+                if rss_rows:                      # 拿不到点名媒体的文章，就退到中新网并说清楚
+                    rows, sources, subst = rss_rows, rss_src, f"（{who}没有公开 RSS，以下是中新网当日要闻）"
+                    ctx.log("net_read", f"新闻：{who}只搜到频道首页，改用中新网当日条目")
+                else:
+                    ctx.log("net_read", f"新闻：{who}没有公开 RSS，站内也只有频道首页，如实报错")
+                    return {"error": f"{who}没有公开 RSS，站内搜索只搜到频道首页，"
+                                     f"取不到「{base_q}」的当日文章（不拿首页充数）"}
+            else:
+                ctx.log("net_read", f"新闻：媒体站里没搜到「{base_q}」的当日条目")
+                return {"error": f"媒体站里没搜到「{base_q}」的当日条目（不拿门户/百科充数）"}
         for r in results:
             url = str(r.get("url") or "")
             title = _clean(str(r.get("title") or ""))
@@ -799,7 +900,7 @@ def _news_pipeline(ctx, text):
         else:
             rows = [rows[0] + "（注意：这条不是今天的，可能不是最新进展）"] + rows[1:]
 
-    block = "【今日新闻】\n" + "\n".join(rows)
+    block = "【今日新闻】\n" + (subst + "\n" if subst else "") + "\n".join(rows)
     block += (f"\n（检索于 {datetime.date.today().isoformat()}；条目来自新闻站点的公开更新）")
     how = "中新网要闻" if not query else f"搜索「{query}」"
     return {"context": block, "sources": sources, "question": text,
@@ -821,8 +922,8 @@ def _search_pipeline(ctx, text):
             w = _weather_pipeline(ctx, text)
             if w:
                 return w
-        except Exception:
-            pass
+        except Exception as e:
+            ctx.log("net_read", f"天气：接口异常（{e}），回落到搜索")
     if not site and re.search(r"(新闻|要闻|头条)", text or ""):
         try:
             n = _news_pipeline(ctx, text)

@@ -21,6 +21,10 @@ class FakeCtx(object):
 
     def __init__(self):
         self.query_hint = ""
+        self.logs = []
+
+    def log(self, tag, msg=""):
+        self.logs.append((tag, msg))
 
 
 class KeywordQueryTest(unittest.TestCase):
@@ -83,7 +87,7 @@ class NewsRejectTest(unittest.TestCase):
 
     def test_news_domain_accepted(self):
         ok = [{"title": "台风“海葵”生成，中央气象台发布蓝色预警",
-               "url": "https://www.chinanews.com.cn/gn/2026/11-20/1.shtml",
+               "url": "https://www.chinanews.com.cn/gn/2026/11-20/10735002.shtml",
                "snippet": "2026-11-20"}]
         ctx = FakeCtx()
         with mock.patch.object(net, "_news_from_rss", return_value=([], [])), \

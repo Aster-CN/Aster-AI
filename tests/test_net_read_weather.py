@@ -67,19 +67,22 @@ class NewsPipelineTest(unittest.TestCase):
 
     def test_picks_news_site_with_date(self):
         results = [
-            {"title": "国常会部署冬季保暖保供 2026-11-20", "url": "https://news.cctv.com/2026/11/20/x.shtml",
+            {"title": "国常会部署冬季保暖保供 2026-11-20",
+             "url": "https://news.cctv.com/2026/11/20/ARTI1763000000001.shtml",
              "snippet": "2026-11-20 会议指出…"},
             {"title": "某论坛首页", "url": "https://bbs.example.com/", "snippet": ""},
         ]
         out, asked = self._run("今天有什么新闻", results)
         self.assertIn("国常会部署冬季保暖保供", out["context"])
         self.assertIn("2026-11-20", out["context"])
-        self.assertIn("来源：https://news.cctv.com/", out["context"])
+        self.assertIn("来源：https://news.cctv.com/2026/11/20/ARTI1763000000001.shtml",
+                      out["context"])
         self.assertIn("要闻", out["note"])
         self.assertEqual(asked[0], "今日新闻")
 
     def test_topic_news_keeps_topic(self):
-        results = [{"title": "台风“桦加沙”登陆广东", "url": "https://www.chinanews.com.cn/x.shtml",
+        results = [{"title": "台风“桦加沙”登陆广东",
+                    "url": "https://www.chinanews.com.cn/gn/2026/11-19/10735001.shtml",
                     "snippet": "2026-11-19"}]
         out, asked = self._run("台风新闻", results)
         self.assertIn("台风 最新", asked[0])
