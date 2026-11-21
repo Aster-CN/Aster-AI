@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """v1.0.3-beta 的离线单测：MOD 加载器 / 权限隔离 / 联网 MOD 的纯函数。
 
 跑法（仓库根目录）：
@@ -289,7 +289,7 @@ class TestNetReadPure(unittest.TestCase):
 
 class TestCoreHelpers(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(core.APP_VERSION, "1.0.5-beta")
+        self.assertEqual(core.APP_VERSION, "1.0.6-beta")
 
     def test_decode_gb18030(self):
         raw = "中文编码".encode("gb18030")
