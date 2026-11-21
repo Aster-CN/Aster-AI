@@ -246,9 +246,15 @@ def run_case(root, app, text, model="stub", trace=False):
             return ans, used
         app._do_chat = wrapped
     before = len(chat_text(app))
+    prev_ai = getattr(app, "_last_ai", None)
     ok, total_ms = send(root, app, text)
     pump(root, 3, 0.02)
-    reply = last_reply(app, before)
+    # 对话区超过 800 行会被截断，按文本切片的偏移就失效了；优先用应用记下的最后一句
+    fresh = getattr(app, "_last_ai", None)
+    if fresh and fresh != prev_ai:
+        reply = str(fresh).strip()
+    else:
+        reply = last_reply(app, before)
     return {
         "text": text,
         "ok": ok,
@@ -272,6 +278,8 @@ def main():
     ap.add_argument("--real", action="store_true", help="用真实模型（会调用后端）")
     ap.add_argument("--trace", action="store_true", help="打印事件明细")
     ap.add_argument("--json", action="store_true", help="只输出 JSON")
+    ap.add_argument("--json-out", default="", metavar="PATH",
+                    help="把测试结果按 UTF-8 直接写入文件（避免 shell 重定向改坏中文）")
     ap.add_argument("--check", action="store_true", help="只做 MOD 加载与兼容自检")
     ap.add_argument("--enable", default="", help="先启用这些 MOD（逗号分隔）")
     ap.add_argument("--disable", default="", help="先停用这些 MOD（逗号分隔）")
@@ -334,9 +342,14 @@ def main():
             f.write(getattr(app, "_last_prompt", "") or "")
         print(f"# prompt 已写入 {args.dump_prompt}", file=sys.stderr)
 
+    payload = {"home": home, "model": model, "results": results}
+    if args.json_out:
+        # 走 shell 重定向会被控制台编码截胡（中文变成 U+FFFD），要什么编码自己写
+        with open(args.json_out, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        print(f"# 结果已写入 {args.json_out}", file=sys.stderr)
     if args.json or not args.trace:
-        print(json.dumps({"home": home, "model": model, "results": results},
-                         ensure_ascii=False, indent=2))
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     root.destroy()
     return 0 if all(r.get("ok") for r in results) else 1
 

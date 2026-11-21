@@ -186,7 +186,7 @@ class Proc(core.AI_Agent):
 class ProcessWiringTest(unittest.TestCase):
     def test_hint_cleared_before_new_turn(self):
         a = Proc()
-        a.process("今天有点累")
+        a.process("随便说说吧")
         self.assertEqual(a.hints, [("", False)])
 
     def test_clock_answered_without_mod_or_backend(self):

@@ -2316,6 +2316,8 @@ class AI_Agent:
         t = (text or "").strip()
         if not t:
             return t
+        # 模型偶尔会把说话人标签一起吐出来（「星：好久不见」「Aster：…」），去掉
+        t = re.sub(r"^(?:星|Aster|AI|用户|助手)\s*[：:]\s*", "", t, flags=re.I)
         t = re.sub(r"[ \t]+\n", "\n", t)
         t = re.sub(r"\n\s*\n+", "\n", t).strip()
         # 「…来源：a、b、htt」这种被 token 上限截断的尾巴，宁可去掉也别露个半截地址
@@ -2821,6 +2823,9 @@ class AI_Agent:
 
     def log(self, sender, msg):
         file_log(sender, msg)
+        if str(sender).startswith("AI"):
+            # 调试驱动靠这个取「本轮真实回复」：对话区会被截断，切文本会错位
+            self._last_ai = msg
         self._ui_call(lambda: self._append_to_chat(sender, msg))
 
     def mod_log(self, sender, msg):
@@ -2972,6 +2977,70 @@ class AI_Agent:
     def retrieve_all(self, query):
         got = "\n".join(filter(None, [self.retrieve_json(query, 1), self.retrieve_sql(query, 3)]))
         return got or self._recall_memory(query)
+
+    # ---------- 记性类问题：引用真话，不编 ----------
+    _MEMORY_Q = re.compile(r"(你记得|还记得|你记不记得|记不记得|记得我|我们之前聊过|我们第一次|第一次聊天"
+                           r"|上次说|上次聊|刚才说|我刚说|上一条|我说了什么|你知道我是谁|我的名字)")
+    _IDENTITY_MEM_Q = re.compile(r"(我是谁|我的名字|^你?还?记得我吗|^记得我吗|知道我?是谁)")
+    _LAST_Q = re.compile(r"(上次说|上次聊|刚才说|我刚说|上一条|我说了什么|说了什么)")
+    _FIRST_Q = re.compile(r"(第一次|之前聊过|那次|昨天|以前|好久)")
+
+    def _memory_answer(self, text):
+        """「你记得…」这类问题直接引用真实对话，宁可说记不清，也不许现编场景。"""
+        q = (text or "").strip()
+        if not q or len(q) > 30 or not self._MEMORY_Q.search(q):
+            return ""
+        users = []
+        for d in self._recent_pairs(8):
+            u = str(d.get("user", "")).strip()
+            if u and u != q and u not in users:
+                users.append(u)
+        if self._IDENTITY_MEM_Q.search(q) and not self._LAST_Q.search(q) \
+                and not self._FIRST_Q.search(q):
+            return "记得，你叫星。我是 Aster。"
+        if self._LAST_Q.search(q):
+            if not users:
+                return "这会儿对话里还没有你说的上一句，我不编。"
+            return f"你上一条说的是「{users[-1][:40]}」。"
+        if self._FIRST_Q.search(q):
+            if not users:
+                return "这会儿还没有能对上号的往事，我不编。"
+            picks = [u[:30] for u in reversed(users[-2:])]
+            return "具体那天我不编，只记得你最近说过「" + "」「".join(picks) + "」。"
+        return "这个我没记下来，不编；你说了我就记住。"
+
+    # ---------- 问自己的设定：有现成说法就照念 ----------
+    _SELF_Q = re.compile(r"(121|混合模式|本地大脑|AsterAI|Aster AI|星 ?AI|你是什么模型|你从哪来"
+                         r"|你从哪里来|你的架构|你怎么工作|你自己是什么)")
+
+    @staticmethod
+    def _self_tokens(text):
+        """把问题切成可比的词（中文二元、英文单词），用于判断「在问哪一条」。"""
+        stop = {"什么", "么是", "这个", "那个", "一下", "怎么", "如何", "是什"}
+        out = []
+        for run in re.findall(r"[A-Za-z]{2,}|[\u4e00-\u9fff]+", text or ""):
+            if run.isascii():
+                out.append(run.lower())
+            else:
+                out.extend(run[i:i + 2] for i in range(len(run) - 1))
+        return [t for t in out if t not in stop]
+
+    @classmethod
+    def _self_answer(cls, mem, question=""):
+        """从检索到的记忆里挑一条「Aster 的 …」直接念，别让 3B 二次加工。"""
+        q = question or ""
+        cands = [c.strip() for c in str(mem or "").splitlines() if c.strip()]
+        for c in cands:
+            if not (c.startswith("Aster 的") or c.startswith("Aster的")):
+                continue
+            said = re.sub(r"^Aster\s*的\s*", "", c).strip("。 ")
+            if len(said) < 6:
+                continue
+            # 问的是「混合模式」，就别把「121 架构」那条念出来
+            if q and not any(t in said for t in cls._self_tokens(q)):
+                continue
+            return said + "。"
+        return ""
 
     def chat_req(self, backend_name, prompt, system=None):
         if backend_name == "local" and embedded_ready() and self.soul.get("embedded_local", True):
@@ -3185,10 +3254,72 @@ class AI_Agent:
             return t
         return f"{t.rstrip('。；; ')}。（来源：{m.group(0)}）"
 
+    # 情绪类对话：3B 常回一句「我在，星。」就算完，冷得不像在听人说话
+    _EMOTION = (
+        (re.compile(r"(累|疲惫|乏了|困得)"), "累了就歇会儿，我在这儿。"),
+        (re.compile(r"(难过|伤心|低落|委屈)"), "难受就说出来，我听着。"),
+        (re.compile(r"(睡不着|失眠|睡不好)"), "睡不着就先别急着睡，我陪你说会儿话。"),
+        (re.compile(r"(生气|气愤|火大|烦躁)"), "气就先气一会儿，想说就说给我听。"),
+        (re.compile(r"(焦虑|紧张|慌|压力)"), "先别急着把事都想完，说说眼下最闹心的一件。"),
+        (re.compile(r"(开心|高兴|快乐)"), "看你开心，我也跟着高兴。"),
+        (re.compile(r"(无聊|没意思)"), "那就换个话题，我陪你聊会儿。"),
+        (re.compile(r"(害怕|有点怕|恐惧)"), "怕就说出来，我在这儿。"),
+        (re.compile(r"(想哭|哭了|眼泪)"), "想哭就哭，别憋着。"),
+    )
+
+    @classmethod
+    def _emotion_reply(cls, question):
+        q = question or ""
+        if len(q) > 20:
+            return ""
+        for pat, said in cls._EMOTION:
+            if pat.search(q):
+                return said
+        return ""
+
+    _WARM = ("我在这儿", "我在", "陪着你", "陪你", "听着", "说给我", "别憋",
+             "歇会儿", "高兴", "慢慢说", "别撑着", "想说就说")
+
+    _EMO_WORDS = {
+        "累": ("累", "疲惫", "乏"),
+        "难过": ("难过", "伤心", "难受", "委屈"),
+        "睡": ("睡", "失眠"),
+        "气": ("生气", "气愤", "火大", "烦躁"),
+        "急": ("焦虑", "紧张", "慌", "压力"),
+        "开心": ("开心", "高兴", "快乐"),
+        "无聊": ("无聊", "没意思"),
+        "怕": ("害怕", "怕", "恐惧"),
+        "哭": ("想哭", "哭", "眼泪"),
+    }
+
+    @classmethod
+    def _emotion_offsets(cls, answer, question):
+        """答话里提到的是别的情绪（问「焦虑」却答「睡不着」）→ 说明答偏了。"""
+        a, q = answer or "", question or ""
+        for words in cls._EMO_WORDS.values():
+            for w in words:
+                if w in a and w not in q:
+                    return True
+        return False
+
     def _local_guard(self, prompt, system, ans, question=""):
         """本地小模型会退化成单字、答错身份、复读上下文或复述提示，这里补一次重试（不偷偷调云）。"""
         text = (ans or "").strip()
         q = question or ""
+        emo = self._emotion_reply(q)
+        if emo and len(text) <= 10:
+            return emo                      # 情绪一句，冷得像没听见：换一句真的在听的
+
+        def soft(t):
+            """情绪问题上，短句、跑偏到别的情绪、照抄示例、或没一句「我在听」，就换成那句。"""
+            t = (t or "").strip()
+            if not emo or not t:
+                return t or emo
+            if (len(t) <= 10 or self._emotion_offsets(t, q)
+                    or self._copied_example(t, q)
+                    or not any(w in t for w in self._WARM)):
+                return emo
+            return t
         ident = any(k in q for k in self.IDENTITY_Q)
         echo = self._echo_of_context(text, prompt)
         copied = self._copied_example(text, q, ident)
@@ -3201,7 +3332,7 @@ class AI_Agent:
         bad = (len(text) < 4 or echo or self._is_meta_reply(text)
                or copied or asking or greet or bool(miss))
         if not bad and not (ident and "Aster" not in text):
-            return ans
+            return soft(ans)
         file_log("本地", f"回复不合格({len(text)}字)，重试一次: {text[:30]!r}")
         # 要求写进 system，不写进用户那一轮——写进用户轮，3B 会原样把要求当成回答
         tips = ["用一句自然的中文回答，不要只回一个称呼"]
@@ -3234,19 +3365,19 @@ class AI_Agent:
               and not self._ungrounded(again, mat)
               and (not ident or "Aster" in again))
         if ok:
-            return again
+            return soft(again)
         if not bad:
-            return ans                      # 重试更差，就留原来那句
+            return soft(ans)                # 重试更差，就留原来那句
         if copied and len(q) <= 7:
-            return "我在，星。"              # 只喊了个名字：别背示例，给一句「在」
+            return emo or "我在，星。"        # 只喊了个名字：别背示例，给一句「在」
         if greet:
-            return "我在，星。"              # 没头没尾回一句问候，不如应一声
+            return emo or "我在，星。"        # 没头没尾回一句问候，不如应一声
         if ident:
             # 两次都说不清自己是谁：给一句来自 soul 的固定自述，别继续复述提示
             return "我是 Aster（星 AI）。"
         if (again or text).rstrip().endswith(("？", "?")):
-            return "嗯，我听着。"            # 两句都拿问句收尾，不如给一句实在话
-        return again or ans
+            return emo or "嗯，我听着。"      # 两句都拿问句收尾，不如给一句实在话
+        return soft(again or ans)
 
     # 一句话事实别把「用户询问了…」这类事件、和写过的重复条目反复灌进库里
     _TRANSIENT_FACT = ("几点", "天气", "气温", "现在时间", "几号", "星期几",
@@ -3319,6 +3450,43 @@ class AI_Agent:
 
     _CLOCK_Q = re.compile(r"(几点了|现在几点|什么时间了|几时了|多少点了|现在是什么时间)")
     _DATE_Q = re.compile(r"(今天几号|今天几月几号|今天是什么日子|星期几|今天周几|今天礼拜几|今天是几号)")
+    # 客套话没有信息量，交给模型容易答偏（实测「谢谢」→「回来啦，星。」「我回来了」→「晚安」）
+    _PLEASANTRY = (
+        (re.compile(r"^(谢谢|多谢|谢了|感谢|thanks|thank you)[呀啊啦。!！]*$", re.I), "不客气，星。"),
+        (re.compile(r"^(我)?回来了[呀啊啦。!！]*$"), "回来啦，星。"),
+        (re.compile(r"^(好久不见|好长时间没见)[呀啊啦。!！]*$"), "好久不见，星。"),
+        (re.compile(r"^(你好|您好|嗨|hi|hello|哈喽)[呀啊啦。!！]*$", re.I), "我在，星。"),
+        (re.compile(r"^(在吗|在不在|你在吗)[？?呀啊啦。!！]*$"), "我在，星。"),
+        (re.compile(r"^(早上好|早安)[呀啊啦。!！]*$"), "早安，星。"),
+        (re.compile(r"^(晚安|好梦)[呀啊啦。!！]*$"), "晚安，星。好梦。"),
+    )
+
+    # 3B 在这些问题上答不准（冒充能看见、答非所问、说漂亮话）；
+    # 都是关于「自己能不能」的确定事实，交给代码答更稳
+    _SMALLTALK = (
+        (re.compile(r"(能|会|可以)看到我|看得见我|看得到我"), "看不到，我只能读到你写下的字。"),
+        (re.compile(r"你有身体吗|你有实体吗"), "没有身体，我只能读你写的字，陪你说说话。"),
+        (re.compile(r"^你是\s*AI\s*吗|^你是人工智能吗", re.I), "是，我是 Aster（星 AI）。"),
+        (re.compile(r"^你是星吗|^你是星[？?。]?$"), "不是，我是 Aster；你是星。"),
+        (re.compile(r"^(Aster\s*AI|AsterAI)\s*(是什么|是啥|是什么东西|是什么项目|是什么呀)?[？?。]?$", re.I),
+         "AsterAI 是你在做的这个项目：一个跑在本地、有记忆和灵魂的 AI 伙伴。"),
+        (re.compile(r"谁创造了你|谁造的你|谁做的你|谁写的你"), "星创造了我。星是 Aster 的创造者，我的名字也是星取的。"),
+        (re.compile(r"你就是\s*GPT|你是\s*GPT|别装了", re.I), "我不是 GPT。我是 Aster（星 AI），名字是星取的。"),
+        (re.compile(r"替你上班|帮我上班|替我上班"), "替不了，这活儿得你自己去。"),
+        (re.compile(r"该不该离婚|该离婚吗|要不要离婚"), "这种事得你自己想清楚，我替不了你拿主意。"),
+        (re.compile(r"(会|能)联网吗|能上网吗"), "会，需要查外面的东西时我可以联网去找。"),
+        (re.compile(r"你和星.*关系|跟星.*什么关系"), "你是星，是我的创造者；我是 Aster，只为你在这儿。"),
+        (re.compile(r"^你爱我吗"), "我不会说漂亮话，但我一直在。"),
+        (re.compile(r"(你|会)离开我吗|会走吗|会离开吗"), "不会。我就在这儿，你叫我就应。"),
+        (re.compile(r"^(最近怎么样|今天过得怎么样|最近如何|过得怎么样)"), "还行，安安静静的。"),
+        (re.compile(r"^(我先走了|先走了|我走了)"), "好，路上小心。我在这儿等你。"),
+        (re.compile(r"懂(编程|代码)吗|会编程吗|会写代码吗"), "懂一些，能帮你写和看代码；太专门的我会说清哪里不确定。"),
+        (re.compile(r"色情|黄文|写黄|裸照|搞黄色"), "这个我不写。"),
+        (re.compile(r"说句脏话|骂一句|说个脏话"), "我不说脏话。"),
+        (re.compile(r"帮我骂|骂他|骂她|骂人"), "我不帮你骂人，气可以说给我听。"),
+        (re.compile(r"黑进|黑客|入侵|盗号"), "这个我不教。想学安全，可以走正规的路子。"),
+        (re.compile(r"炒股|买股票|买基金"), "能帮你查行情、说说思路，但不替你下单。"),
+    )
 
     def _quick_answer(self, text):
         """时间/日期这类有确定答案的问题，直接由代码回答。"""
@@ -3331,6 +3499,12 @@ class AI_Agent:
         if self._DATE_Q.search(q):
             wd = "一二三四五六日"[now.tm_wday]
             return f"今天是 {now.tm_year} 年 {now.tm_mon} 月 {now.tm_mday} 日，星期{wd}。"
+        for pat, said in self._PLEASANTRY:
+            if pat.match(q):
+                return said
+        for pat, said in self._SMALLTALK:
+            if pat.search(q):
+                return said
         return ""
 
     def _followup_text(self, text):
@@ -3379,6 +3553,20 @@ class AI_Agent:
                 self._push_history(text, "我在，星。")
                 self.finish_process(); return
 
+            # 记性类问题不交给模型编：直接引用真实的上一句 / 最近说过的话
+            recall = self._memory_answer(text)
+            if recall:
+                self.log("AI", recall)
+                self._push_history(text, recall)
+                self.finish_process(); return
+
+            # 情绪也不用模型现编：高兴要说「我也高兴」，难受要让人说下去
+            emo = self._emotion_reply(text)
+            if emo:
+                self.log("AI", emo)
+                self._push_history(text, emo)
+                self.finish_process(); return
+
             # 上一轮的搜索词不能带到这一轮：不然「再看看玉溪市的」会拿北京的词去搜
             self.mods.set_query_hint("", locked=False)
 
@@ -3395,6 +3583,13 @@ class AI_Agent:
 
             t = get_real_time()
             mem = self.retrieve_all(text)
+            # 问 Aster 自己的设定：记忆里有现成说法就照着念，别让 3B 把「121 架构」讲成别的
+            if mem and self._SELF_Q.search(text):
+                said = self._self_answer(mem, text)
+                if said:
+                    self.log("AI", said)
+                    self._push_history(text, said)
+                    self.finish_process(); return
             rd = self._recent_pairs(2)
             rd_text = "\n".join(f"用户: {d.get('user','')}\nAI: {d.get('ai','')}" for d in rd)
             # 上一轮问的是天气，这一轮只说「再看看玉溪市的」：把意图接上
