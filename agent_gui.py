@@ -1030,7 +1030,7 @@ class ModContext:
     """交给 MOD 的唯一入口：只有 manifest 声明的权限才拿得到对应能力。"""
 
     def __init__(self, mid, mod_dir, data_dir, settings, permissions, log,
-                 memory_getter, db_path, legacy=False, notes=None):
+                 memory_getter, db_path, legacy=False, notes=None, mods_getter=None):
         self.id = mid
         self.dir = mod_dir
         self.data_dir = data_dir
@@ -1046,6 +1046,7 @@ class ModContext:
         self._log = log
         self._memory_getter = memory_getter
         self._db_path = db_path
+        self._mods_getter = mods_getter
         self._caps = {}
 
     def supports(self, cap):
@@ -1079,6 +1080,34 @@ class ModContext:
             self._log(f"MOD/{self.id}", f"[{tag}] {msg}")
         except Exception:
             pass
+
+    def ask_mod(self, mid, action, timeout=10, **kwargs):
+        """向另一个已启用的 MOD 要一个能力：对方实现 ``api_<action>(ctx, **kwargs)``。
+
+        这是 MOD 之间的正规通道：不共享模块对象、不绕过权限，调用仍跑在对方自己的
+        线程和超时里；没装 / 没启用 / 没这个接口一律抛 ModError，由调用方自己兜底。
+        """
+        getter = getattr(self, "_mods_getter", None)
+        if not callable(getter):
+            raise ModError("主体不支持 MOD 间调用")
+        mgr = getter()
+        records = getattr(mgr, "records", None) or {}
+        rec = records.get(str(mid))
+        if not rec:
+            raise ModError(f"MOD {mid} 未加载")
+        try:
+            enabled = bool(mgr.is_enabled(mid))
+        except Exception:
+            enabled = True
+        if not enabled:
+            raise ModError(f"MOD {mid} 未启用")
+        fn = getattr(rec.get("module"), "api_" + str(action), None)
+        if not callable(fn):
+            raise ModError(f"MOD {mid} 没有提供 {action}")
+        res = mgr._call(mid, fn, rec.get("ctx"), timeout=timeout, **kwargs)
+        if res is None:
+            raise ModError(f"MOD {mid} 的 {action} 没返回结果")
+        return res
 
 
 # ---------------- 兼容辅助 ----------------
@@ -1395,7 +1424,8 @@ class ModManager:
         ctx = ModContext(mid, mdir, self._data_dir(mid, man),
                          self.settings_for(mid, man), man.get("permissions") or [],
                          self.log, self.memory_getter, self.db_path,
-                         legacy=legacy, notes=man.get("notes") or [])
+                         legacy=legacy, notes=man.get("notes") or [],
+                         mods_getter=lambda: self)
         modname = f"aster_mod_{mid}"
         try:
             spec = importlib.util.spec_from_file_location(modname, src)

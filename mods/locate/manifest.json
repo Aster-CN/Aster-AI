@@ -1,0 +1,17 @@
+{
+    "id": "locate",
+    "name": "地理定位",
+    "version": "1.0.0",
+    "api": 2,
+    "description": "按网络出口判断你在哪座城市：给天气、时间兜底，也可以被其它 MOD 调用（ctx.ask_mod(\"locate\", \"city\")）。",
+    "permissions": ["net"],
+    "hooks": ["command"],
+    "commands": {
+        "/定位": "说出你当前所在的城市、省份与时区",
+        "/定位清缓存": "清掉定位缓存（换了网络后手动刷新）"
+    },
+    "settings": {
+        "ttl_hours": 6,
+        "timeout": 6
+    }
+}

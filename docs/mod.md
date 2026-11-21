@@ -156,8 +156,28 @@ def on_load(): ...             # 加载时调用（0 个参数或 ctx 都行）
 | `ctx.net.post(url, data=..., json_body=...)` | `net` | 同上 |
 | `ctx.fs.read/write/exists/list` | `fs` | 路径被锁在 `mods/<id>/data/` 里，`../` 直接报错 |
 | `ctx.memory.json_facts()` / `recent(n)` / `sql_facts(limit)` | `memory` | 只读副本，改了不会写回 Aster 的记忆 |
+| `ctx.ask_mod("locate", "city", timeout=10, **kw)` | — | 调另一个已启用 MOD 的 `api_<动作>(ctx, **kw)`；对方没装 / 没启用 / 没这个接口都抛 `ModError`，调用方自己兜底 |
 
 没声明就访问会抛 `ModError`，错误由加载器捕获，写成 `⚠️ MOD xxx 未声明 net 权限`。
+
+### MOD 之间怎么互相调用
+
+`ctx.ask_mod(对方 id, 动作名, **参数)` 是正规通道：不共享模块对象、不绕过权限，调用仍在
+对方自己的线程和超时里跑。对方把能力写成 `api_` 开头的函数即可被调用：
+
+```python
+# mods/locate/main.py
+def api_city(ctx):
+    return {"city": "昆明", "tz": "Asia/Shanghai"}
+
+# mods/weather/main.py
+try:
+    where = ctx.ask_mod("locate", "city")          # 调 api_city
+except Exception:
+    where = {}                                      # 对方没装，走自己的兜底
+```
+
+`setup(ctx)` 不用写进 `hooks`：加载时主体会自动调用它，返回 `False` 表示加载失败。
 
 ## 最小 MOD
 

@@ -639,7 +639,18 @@ def _city_name(text):
 
 
 def _ip_city(ctx):
-    """没说出城市时按网络出口猜一个（ip-api）。拿不到就返回空串。"""
+    """没说出城市时先问定位 MOD；它没装/没启用/没结果，再自己按网络出口猜（ip-api）。"""
+    ask = getattr(ctx, "ask_mod", None)
+    if callable(ask):
+        try:
+            hit = ask("locate", "city")
+        except Exception:
+            hit = None
+        if isinstance(hit, dict) and str(hit.get("city") or "").strip():
+            city = str(hit["city"]).strip()
+            if len(city) >= 2:
+                ctx.log("net_read", f"天气：沿用定位 MOD 的结果「{city}」")
+                return city
     try:
         data = _get_json(ctx, _IP_API, timeout=6)
     except Exception:
