@@ -2104,6 +2104,8 @@ class AI_Agent:
             "也别编「我们之前聊过什么」——记忆为空就照实说记不清；"
             "记忆段里写了答案时，就照记忆里的说法答，别自己另编一套；"
             "被问记得什么，从记忆里挑一条说出来，不要只说「记不清」；"
+            "被问「有什么推荐」又没有资料时，说点方向（出去走走、看点短的、听点安静的），"
+            "别编具体书名、歌名、作品名；"
             "不要用问句结尾。"
             "\n【语气示例】只学语气和长度，不要照抄："
             "「晚安」→「晚安，星。好梦。」；"
@@ -2932,7 +2934,8 @@ class AI_Agent:
 
     # 天气/新闻这类时令问答、带来源链接的接地回答，不该沉淀成训练语料
     _TRANSIENT_AI = re.compile(r"(\d+\s*[-~～至]\s*\d+\s*℃|℃|来源[:：]|https?://|降水概率|"
-                               r"发布时间|今天|\d{1,2}[:：]\d{2})")
+                               r"发布时间|星期[一二三四五六日天]|\d{1,2}月\d{1,2}[日号]|"
+                               r"\d{1,2}[:：]\d{2})")
     _TRANSIENT_Q = re.compile(r"(几点了|现在几点|今天几号|星期几|天气|气温|多少度|几度|新闻|要闻|头条|股价|汇率)")
 
     @classmethod
@@ -3025,6 +3028,8 @@ class AI_Agent:
               and not self._is_meta_reply(again)
               and not self._echo_of_context(again, prompt)
               and not self._greeting_echo(again, q)
+              and not again.rstrip().endswith(("？", "?"))
+              and not self._copied_example(again, q, ident)
               and (not ident or "Aster" in again))
         if ok:
             return again
@@ -3037,6 +3042,8 @@ class AI_Agent:
         if ident:
             # 两次都说不清自己是谁：给一句来自 soul 的固定自述，别继续复述提示
             return "我是 Aster（星 AI）。"
+        if (again or text).rstrip().endswith(("？", "?")):
+            return "嗯，我听着。"            # 两句都拿问句收尾，不如给一句实在话
         return again or ans
 
     # 一句话事实别把「用户询问了…」这类事件、和写过的重复条目反复灌进库里

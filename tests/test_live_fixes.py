@@ -238,5 +238,42 @@ class LearnableTurnTest(unittest.TestCase):
         self.assertTrue(f("你还记得我吗", "记得你，星。", "local"))
 
 
+class RetryPolicyTest(unittest.TestCase):
+    """实机发现：重试出来的句子也要过同一套规矩，问句收尾不能算合格。"""
+
+    class Bot(core.AI_Agent):
+        def __init__(self, replies):
+            self.replies = list(replies)
+            self.calls = []
+            self.memory = {"recent_dialogs": []}
+            self.soul = {"persona": "你是 Aster。"}
+
+        def chat_req(self, name, prompt, system=None):
+            self.calls.append((name, prompt, system))
+            return self.replies.pop(0) if self.replies else "我在，星。"
+
+        def _local_system(self, system=None):
+            return "sys"
+
+    def test_retry_with_question_tail_falls_back(self):
+        bot = self.Bot(["星，今天你又在想什么调皮的事？"])
+        with mock.patch.object(core, "file_log", lambda *a, **k: None):
+            out = bot._local_guard("时间:x\n记忆:\n用户:顽皮了，Aster", "sys",
+                                   "星，这不就是你给我的新名字吗？", "顽皮了，Aster")
+        self.assertEqual(out, "嗯，我听着。")
+
+    def test_good_retry_accepted(self):
+        bot = self.Bot(["星，我听着呢。"])
+        with mock.patch.object(core, "file_log", lambda *a, **k: None):
+            out = bot._local_guard("时间:x\n记忆:\n用户:顽皮了，Aster", "sys",
+                                   "星，这不就是你给我的新名字吗？", "顽皮了，Aster")
+        self.assertEqual(out, "星，我听着呢。")
+
+    def test_today_alone_not_treated_as_transient(self):
+        f = core.AI_Agent._learnable_turn
+        self.assertTrue(f("今天有什么推荐的", "星，今天你又在想什么调皮的事？", "local"))
+        self.assertFalse(f("今天的新闻", "今天有几条：……（来源：https://a.b/c）", "hybrid·资料直答"))
+
+
 if __name__ == "__main__":
     unittest.main()
