@@ -493,6 +493,7 @@ def _keyword_query(text):
 _ONLINE_HINTS = ("新闻", "头条", "热点", "热搜", "要闻", "天气", "气温", "降雨", "下雨",
                  "几度", "股价", "行情", "汇率", "比分", "赛程", "夺冠", "排名", "票房",
                  "价格", "多少钱", "最新消息", "最新进展", "发布", "版本号", "更新内容",
+                 "最新版本", "什么版本", "哪个版本", "发行版", "release",
                  "上映", "开幕", "公告", "政策", "航班", "机票", "估值", "财报", "名单")
 
 _SITE_WORDS = ("知乎", "微博", "b站", "哔哩哔哩", "豆瓣", "小红书", "抖音", "淘宝", "京东",
@@ -604,7 +605,19 @@ def _rotate_log_locked():
         tmp = LOG_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             f.writelines(lines[-LOG_KEEP_LINES:])
-        os.replace(tmp, LOG_PATH)
+        for _ in range(3):
+            try:
+                os.replace(tmp, LOG_PATH)
+                return
+            except OSError:
+                time.sleep(0.05)      # Windows 上偶发句柄未释放，等一下再换
+        # 实在换不掉就原地截断重写，至少保证日志不会无限长
+        with open(LOG_PATH, "w", encoding="utf-8") as f:
+            f.writelines(lines[-LOG_KEEP_LINES:])
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
     except Exception:
         pass
 
@@ -2128,7 +2141,10 @@ class AI_Agent:
             extra = ("\n【带资料时】按资料里的事实回答，用一两句说清要点（谁/什么/什么时候），"
                      "末尾用「来源：链接」标注；资料没写的不要补，不要只挑半句；"
                      "直接说事实，不要评论资料本身（不要出现「#1」、条目编号、「资料中提到」这类话）；"
-                     "资料里的数字、气温、时间、人名要照抄，不要省略。")
+                     "资料里的数字、气温、时间、人名要照抄，不要省略；"
+                     "不要做单位换算，也不要补资料里没有的历史数据；"
+                     "问天气就报温度，问新闻就给标题，资料里有几条就给几条，"
+                     "不要评价这些事重不重要；末尾带上资料里的一条链接当来源。")
         return base + extra + (
             "\n【本地约束】只回一到两句，十到三十个字；不要问「有什么可以帮您」；"
             "不要以提问结尾；不列步骤；称呼对方「星」；"
@@ -2201,6 +2217,13 @@ class AI_Agent:
         grams = {d[i:i + 2] for i in range(len(d) - 1)}
         return any(q[i:i + 2] in grams for i in range(len(q) - 1))
 
+    def _grounded_polish_system(self):
+        """带资料的草稿：云端只按资料修措辞，不许补资料外的事实。"""
+        return (self._polish_system()
+                + "\n【带资料时】只保留资料里的事实，数字、日期、气温照抄资料原文；"
+                  "草稿里资料没写的事实整句删掉；末尾保留「来源：链接」；"
+                  "不要评论资料本身，不要出现条目编号。")
+
     def _hybrid_polish(self, draft, prompt):
         """云端只做精修：改措辞，不动内容；带上记忆，草稿与记忆冲突时以记忆为准。"""
         mem = self._memory_line(prompt)
@@ -2257,14 +2280,67 @@ class AI_Agent:
         head = body[:best + 1].strip()
         return head or t
 
+    @staticmethod
+    def _tidy_reply(text):
+        """云端回答常带空行、或被 token 上限截断半截链接，这里收一下。"""
+        t = (text or "").strip()
+        if not t:
+            return t
+        t = re.sub(r"[ \t]+\n", "\n", t)
+        t = re.sub(r"\n\s*\n+", "\n", t).strip()
+        # 「…来源：a、b、htt」这种被 token 上限截断的尾巴，宁可去掉也别露个半截地址
+        if "http" in t:
+            parts = re.split(r"[、,，]", t)
+            last = parts[-1].strip()
+            if last and re.fullmatch(r"ht|htt|http|https?://?\S{0,10}", last):
+                t = "、".join(parts[:-1]).rstrip("、,， ")
+        return t
+
     def _cloud_answer(self, prompt, system=None):
-        """云端作答统一收口：去掉结尾多余的反问。"""
-        return self._strip_tail_question(self.chat_req("cloud", prompt, system))
+        """云端作答统一收口：去空行、去结尾多余的反问；带资料时数字不接地就重答一次。"""
+        out = self._strip_tail_question(self.chat_req("cloud", prompt, system))
+        out = self._tidy_reply(out)
+        mat = self._material_line(prompt)
+        miss = self._ungrounded(out, mat)
+        if not miss:
+            return out
+        file_log("混合", f"答案里有资料外的数字，重答一次: {'、'.join(miss[:4])}")
+        hard = ((system or "").rstrip()
+                + "\n【硬要求】只写资料里出现的数字、日期、气温，不要自己补历史数据，也不要换算。")
+        try:
+            again = self._strip_tail_question(self.chat_req("cloud", prompt, hard))
+            again = self._tidy_reply(again)
+        except Exception as e:
+            file_log("混合", f"接地重答失败: {e}")
+            return out
+        if again and not self._ungrounded(again, mat):
+            return again
+        file_log("混合", "接地重答仍不接地，保留第一次答案")
+        return out
 
     def _hybrid_chat(self, prompt, system=None):
         """本地生成，云端精修，然后输出；云端不参与从零作答。"""
         # 例外：带外部资料（联网 MOD）时，3B 抄不住数字和人名，直接交云端答更靠谱
         if "\n外部资料:" in (prompt or ""):
+            # 可选的「资料精修」：本地先照资料起一版，云端只按资料修措辞；
+            # 任何一步不接地（写了资料里没有的数）就退回云端直答。
+            if self.soul.get("hybrid_material_polish", False):
+                mat = self._material_line(prompt)
+                try:
+                    d = (self.chat_req("local", self._local_prompt(prompt),
+                                       self._local_system(system)) or "").strip()
+                    d = self._local_guard(prompt, system, d, self._user_line(prompt))
+                    if d and not self._ungrounded(d, mat):
+                        body = (f"【资料】{mat[:1500]}\n"
+                                f"【用户刚才说】{self._user_line(prompt)}\n【草稿】{d}")
+                        pol = (self.chat_req("cloud", body, self._grounded_polish_system()) or "").strip()
+                        pol = self._tidy_reply(self._strip_tail_question(pol))
+                        if pol and self._polish_ok(d, pol) and not self._ungrounded(pol, mat):
+                            file_log("混合", "资料精修通过")
+                            return pol, "hybrid·资料精修"
+                    file_log("混合", "资料精修不合格，改由云端直答")
+                except Exception as e:
+                    file_log("混合", f"资料精修失败，改由云端直答: {e}")
             try:
                 file_log("混合", "带外部资料，改由云端直接作答")
                 return self._cloud_answer(prompt, system), "hybrid·资料直答"
@@ -2309,7 +2385,7 @@ class AI_Agent:
             file_log("混合", f"精修失败: {e}")
             return draft, "hybrid·本地(精修失败)"
         if self._polish_ok(draft, polished):
-            return polished.strip(), "hybrid·本地精修"
+            return self._tidy_reply(polished.strip()), "hybrid·本地精修"
         file_log("混合", f"精修被退回: {(polished or '')[:60]!r}")
         return draft, "hybrid·本地(精修退回)"
 
@@ -2912,6 +2988,7 @@ class AI_Agent:
                     ans = self.chat_req(name, self._local_prompt(prompt),
                                         self._local_system(system))
                     ans = self._local_guard(prompt, system, ans, question)
+                    ans = self._with_source(ans, prompt)
                 else:
                     ans = self.chat_req(name, prompt, system)
                 return ans, name
@@ -2924,7 +3001,8 @@ class AI_Agent:
     # 小模型会把「提示词里的要求」当成正文复述出来（实测：「我是 Aster，回答里要带
     # 上自己的名字。」），这类回复既不是回答也不该进历史，一律按不合格处理。
     META_HINTS = ("回答里要", "带上自己的名字", "不要把上一轮", "不要只回",
-                  "请用一句完整的话", "不要重复你上一轮", "用一句自然的中文回答")
+                  "请用一句完整的话", "不要重复你上一轮", "用一句自然的中文回答",
+                  "来源：链接", "来源:链接")
     # 语气示例原文：3B 会原样背出来（实测把「晚安」示例答给了「Aster」），得能认出来
     STYLE_EXAMPLES = ("晚安，星。好梦。", "累了就歇会儿，我在这儿。",
                       "先别急着睡，跟我说说你在想什么。", "我是 Aster（星 AI）。",
@@ -3022,6 +3100,61 @@ class AI_Agent:
         t = (text or "").strip()
         return any(k in t for k in cls.META_HINTS)
 
+    # ---------- 接地校验：带资料作答时，答案里的数字/日期得是资料里出现过的 ----------
+    _DIGIT_RE = re.compile(r"\d+")
+
+    @classmethod
+    def _digits(cls, text):
+        """抽出文本里的数字串（去掉前导零），用来比对「答案里有没有资料外的数」。"""
+        return {(d.lstrip("0") or "0") for d in cls._DIGIT_RE.findall(text or "")}
+
+    @staticmethod
+    def _material_line(prompt):
+        """取出「外部资料:」到「历史:」/「用户:」之间的资料正文。"""
+        text = prompt or ""
+        i = text.find("\n外部资料:")
+        if i < 0:
+            return ""
+        i += len("\n外部资料:")
+        j = -1
+        for tag in ("\n历史:", "\n用户:"):
+            k = text.find(tag, i)
+            if k >= 0 and (j < 0 or k < j):
+                j = k
+        return (text[i:j] if j > 0 else text[i:]).strip()[:4000]
+
+    @classmethod
+    def _ungrounded(cls, answer, material, limit=6):
+        """答案里出现、资料里没有的数字（温度/日期/金额最常见），返回前几个。
+
+        单个数字（1~9）多半是「三条」「一下」这类量词，不算硬事实，跳过。
+        """
+        if not material:
+            return []
+        have = cls._digits(material)
+        miss = []
+        for d in sorted(cls._digits(answer), key=lambda x: -len(x)):
+            if d in have:
+                continue
+            if len(d) == 1 and d.isdigit() and int(d) <= 9:
+                continue
+            miss.append(d)
+            if len(miss) >= limit:
+                break
+        return miss
+
+    @classmethod
+    def _with_source(cls, text, prompt):
+        """本地照资料作答常常漏掉来源：资料里有链接、答案里没有，就把第一条补上。"""
+        t = (text or "").strip()
+        mat = cls._material_line(prompt)
+        if not t or not mat or "http" in t:
+            return t
+        m = re.search(r"https?://[^\s、，,）)\]】]+", mat)
+        if not m:
+            return t
+        return f"{t.rstrip('。；; ')}。（来源：{m.group(0)}）"
+
     def _local_guard(self, prompt, system, ans, question=""):
         """本地小模型会退化成单字、答错身份、复读上下文或复述提示，这里补一次重试（不偷偷调云）。"""
         text = (ans or "").strip()
@@ -3033,8 +3166,10 @@ class AI_Agent:
         # 用户只喊了声名字、上一轮刚道过晚安时，3B 会把问候再送一遍（实测「Aster」→
         # 「晚安了，星，好梦。明天见。」），这不是回答，按不合格处理
         greet = self._greeting_echo(text, q)
+        mat = self._material_line(prompt)
+        miss = self._ungrounded(text, mat)
         bad = (len(text) < 4 or echo or self._is_meta_reply(text)
-               or copied or asking or greet)
+               or copied or asking or greet or bool(miss))
         if not bad and not (ident and "Aster" not in text):
             return ans
         file_log("本地", f"回复不合格({len(text)}字)，重试一次: {text[:30]!r}")
@@ -3050,6 +3185,9 @@ class AI_Agent:
             tips.append("别用问句结尾，直接说你的想法")
         if greet:
             tips.append("别把上一轮的问候再送一遍，星只是在叫你")
+        if miss:
+            tips.append("资料里没有「%s」这个数，数字照抄资料，别自己补历史数据"
+                        % "、".join(miss[:3]))
         sys2 = (self._local_system(system) or "").rstrip() + "\n" + "；".join(tips) + "。"
         try:
             again = (self.chat_req("local", self._local_prompt(prompt), sys2) or "").strip()
@@ -3063,6 +3201,7 @@ class AI_Agent:
               and not self._greeting_echo(again, q)
               and not again.rstrip().endswith(("？", "?"))
               and not self._copied_example(again, q, ident)
+              and not self._ungrounded(again, mat)
               and (not ident or "Aster" in again))
         if ok:
             return again
