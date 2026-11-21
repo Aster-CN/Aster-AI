@@ -17,6 +17,7 @@
 
 ### 新增
 
+- **徽记**：四芒星（`assets/AsterAI.png`）成为程序标识——窗口/任务栏图标、exe 图标、README 页首；`AUTHORS.md` 给 Aster 之父 Aster-ded 配上六芒星（`assets/Aster-ded.png`）
 - **新闻读 RSS**：中新网滚动/国内要闻当日条目，只认媒体域名；没有当日条目就如实说，不拿门户首页和百科充数
 - **天气走接口**：open-meteo 地理编码 + 三日预报（最高/最低、降水概率、天气代码），无城市时按 IP 定位
 - **数据与程序分离**：`ASTER_HOME` 指定数据目录，`ASTER_ENGINE_DIR` 指定引擎目录（引擎目录可以只读）；不再强依赖运行区

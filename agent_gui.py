@@ -825,6 +825,33 @@ def _app_root():
     return APP_DIR
 
 
+def _icon_path():
+    """窗口/任务栏图标：四芒星。优先用去白底的透明版，找不到就退回原图。
+
+    源码运行时 assets/ 在仓库根；打包后在 exe 旁边（见 build.spec 与 tools/package.py）。
+    """
+    for name in ("AsterAI-transparent.png", "AsterAI.png"):
+        for base in (APP_DIR, CURRENT_DIR):
+            path = os.path.join(base, "assets", name)
+            if os.path.exists(path):
+                return path
+    return None
+
+
+def _set_window_icon(root):
+    """把四芒星挂到窗口上；没有图或 Tk 不支持 PNG 时静默跳过，不影响启动。"""
+    path = _icon_path()
+    if not path:
+        return False
+    try:
+        img = tk.PhotoImage(file=path)
+        root.iconphoto(True, img)
+        root._icon_ref = img          # 防止被 GC 回收，图标会变空白
+        return True
+    except Exception:
+        return False
+
+
 MODS_DIR = os.path.join(_app_root(), "mods")
 
 
@@ -1666,6 +1693,7 @@ class AI_Agent:
     def __init__(self, root):
         self.root = root
         self.root.title(f"Aster AI - v{APP_VERSION}")
+        _set_window_icon(self.root)
 
         self.soul = load_json(SOUL_JSON, DEFAULT_SOUL)
         self.memory = load_json(MEMORY_JSON, DEFAULT_MEMORY)

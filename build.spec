@@ -13,6 +13,10 @@ a = Analysis(
         ('requirements-train.txt', '.'),
         ('README.md', '.'),
         ('NOTICE.md', '.'),
+        # 窗口/任务栏图标：四芒星。透明版给 Tk 用，ico 给 exe 用。
+        ('assets/AsterAI-transparent.png', 'assets'),
+        ('assets/AsterAI.png', 'assets'),
+        ('assets/AsterAI.ico', 'assets'),
     ],
     # mods/ 是运行时动态加载的，PyInstaller 静态分析看不到它们的依赖，必须显式列出，
     # 否则打包后会报 No module named 'html.parser' / 'xml.etree'。
@@ -43,7 +47,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,
-    icon=None,
+    icon='assets/AsterAI.ico',
 )
 coll = COLLECT(
     exe,

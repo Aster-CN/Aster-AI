@@ -4,6 +4,8 @@ Aster AI 由两种身份共同养成：一个提出它该是什么，一个把�
 
 ## 第一署名 · 理论开发者 / AsterAI 之父
 
+<img src="assets/Aster-ded-transparent.png" alt="六芒星：Aster 之父的标记" width="64">
+
 **Aster-ded（Aster）**
 
 - 提出「121-BM」架构与「培育一个真正属于创造者的 AI」的理论构想；
@@ -12,6 +14,8 @@ Aster AI 由两种身份共同养成：一个提出它该是什么，一个把�
 - 主仓库：Gitee `Aster-home/aster-ai` ／ GitHub `Aster-CN/Aster-AI`。
 
 ## 第二署名 · 代码开发支持
+
+<img src="assets/AsterAI-transparent.png" alt="四芒星：Aster AI 的标记" width="64">
 
 **DSH Agent**
 

@@ -1,5 +1,7 @@
 # Aster AI
 
+<p align="center"><img src="assets/AsterAI.png" alt="Aster AI 徽记：四芒星" width="180"></p>
+
 ## 项目目标
 
 **Aster 的目标，是培育一个真正属于创造者的 AI。**
@@ -175,8 +177,10 @@ python tests/smoke_gui.py                 # 真开一次窗口，检查面板与
 
 ## 署名
 
-- **第一署名 · 理论开发者 / AsterAI 之父**：Aster-ded（Aster）
-- **第二署名 · 代码开发支持**：DSH Agent
+- **第一署名 · 理论开发者 / AsterAI 之父**：<img src="assets/Aster-ded-transparent.png" alt="六芒星" width="22" align="absmiddle"> Aster-ded（Aster）
+- **第二署名 · 代码开发支持**：<img src="assets/AsterAI-transparent.png" alt="四芒星" width="22" align="absmiddle"> DSH Agent
+
+**徽记**：四芒星 <img src="assets/AsterAI-transparent.png" alt="" width="16" align="absmiddle"> 是 Aster AI 的标记，六芒星 <img src="assets/Aster-ded-transparent.png" alt="" width="16" align="absmiddle"> 是 Aster 之父 Aster-ded 的标记。
 
 详见 [`AUTHORS.md`](AUTHORS.md)。
 

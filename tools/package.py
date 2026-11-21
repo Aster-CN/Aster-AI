@@ -27,7 +27,7 @@ APP_FILES = (
     "AUTHORS.md", "AGENTS.md", "requirements.txt", "requirements-train.txt",
     "train_aster.py",
 )
-APP_DIRS = ("mods", "docs")
+APP_DIRS = ("mods", "docs", "assets")
 
 
 def app_version():
