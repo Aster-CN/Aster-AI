@@ -1,4 +1,4 @@
-﻿# Aster AI
+# Aster AI
 
 ## 项目目标
 
@@ -149,6 +149,11 @@ python agent_gui.py
 
 # 想试联网 MOD：设置 → MOD 管理 → 选中 net_read → 启用
 ```
+
+用发布包运行时：解压 `AsterAI-v<版本>.zip`，双击里面的 `AsterAI/AsterAI.exe` 即可。
+发布包是**文件夹形态**（`AsterAI.exe` + `_internal/` + `mods/` + `docs/`），启动时不会解包到临时目录，
+所以放在只读目录、或系统临时目录受限的机器上也能跑；想改 MOD 直接改 `mods/`。
+自己打包：`python -B tools/package.py`（产物在 `dist/AsterAI-v<版本>.zip`）。
 
 ## 目录结构
 

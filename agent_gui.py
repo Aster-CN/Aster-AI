@@ -9,7 +9,12 @@ import numpy as np, gc
 #   APP_DIR  —— 代码和引擎所在（只读也能跑）
 #   HOME_DIR —— 灵魂/记忆/库/日志/模组所在；设了 ASTER_HOME 就搬过去，不设时和以前一样等于程序目录
 # 这样装到只读目录、或想把数据放别的盘，都不用改代码；测试也能把整份数据放进沙盒里跑。
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+# 打包成 exe 后（PyInstaller），__file__ 指向解包目录，模组和引擎其实躺在 exe 旁边；
+# 所以冻结态按 sys.executable 的目录算 APP_DIR，源码运行时按文件所在目录算。
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME_DIR = os.path.abspath(os.environ.get("ASTER_HOME") or APP_DIR)
 CURRENT_DIR = HOME_DIR          # 兼容历史引用：数据、日志、模组都按 HOME 走
 SOUL_JSON = os.path.join(HOME_DIR, "aster_soul.json")

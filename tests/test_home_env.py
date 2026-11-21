@@ -22,6 +22,26 @@ PROBE = (
 )
 
 
+FROZEN_PROBE = (
+    "import sys, json;"
+    "sys.frozen = True;"
+    "sys.executable = 'D:/fake/app/AsterAI.exe';"
+    "import agent_gui as c;"
+    "print(json.dumps({'app': c.APP_DIR, 'home': c.HOME_DIR}))"
+)
+
+
+def probe_frozen():
+    e = dict(os.environ)
+    for key in ("ASTER_HOME", "ASTER_ENGINE_DIR"):
+        e.pop(key, None)
+    out = subprocess.run([sys.executable, "-B", "-c", FROZEN_PROBE], cwd=ROOT,
+                         capture_output=True, text=True, timeout=180, env=e)
+    if out.returncode != 0:
+        raise AssertionError(out.stderr[-2000:])
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
 def probe(**env):
     e = dict(os.environ)
     for key in ("ASTER_HOME", "ASTER_ENGINE_DIR"):
@@ -89,6 +109,13 @@ class HomeEnvTest(unittest.TestCase):
         self.assertEqual(probe(ASTER_HOME=home)["mods"], os.path.join(probe()["app"], "mods"))
         os.makedirs(os.path.join(home, "mods"), exist_ok=True)
         self.assertEqual(probe(ASTER_HOME=home)["mods"], os.path.join(home, "mods"))
+
+
+    def test_frozen_app_dir_follows_exe(self):
+        # 打包成 exe 后 __file__ 在解包目录里，模组/引擎其实在 exe 旁边
+        info = probe_frozen()
+        self.assertEqual(info["app"], os.path.abspath("D:/fake/app"))
+        self.assertEqual(info["home"], info["app"])
 
 
 if __name__ == "__main__":
