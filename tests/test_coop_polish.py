@@ -151,6 +151,31 @@ class MergeStrategyTest(unittest.TestCase):
         ans, tag = f._hybrid_chat(p)
         self.assertEqual((ans, tag), (a, "hybrid·合作"))
 
+    def test_merge_cannot_invent_sensory_claim(self):
+        a = "你肯把这句话说出来，就已经在用力扛了。"
+        b = "说出来就好。"
+        f = self._agent(cloud=[a, "我听得出你按弦稳了些，这比一句夸更算进步。"], local=[b])
+        p = "时间:2026-11-21 20:00\n记忆:\n历史:\n用户: 你觉得我进步了吗"
+        ans, tag = f._hybrid_chat(p)
+        self.assertEqual(tag, "hybrid·合作")
+        self.assertEqual(ans, a)
+
+    def test_merge_cannot_turn_uncertain_into_remembering(self):
+        a = "记不清你练到哪了，别急着要结论。"
+        b = "慢慢来。"
+        f = self._agent(cloud=[a, "我记得你练到第二章了，别急着要结论。"], local=[b])
+        p = "时间:2026-11-21 20:00\n记忆:\n历史:\n用户: 你觉得我进步了吗"
+        ans, tag = f._hybrid_chat(p)
+        self.assertEqual(tag, "hybrid·合作")
+        self.assertEqual(ans, a)
+
+    def test_system_uses_shared_persona(self):
+        f = Fake()
+        f.memory = {"persona": "你是 Aster，只服务星。"}
+        self.assertIn("你是 Aster，只服务星。", f._coop_system())
+        self.assertIn("你是 Aster，只服务星。", f._merge_system())
+        self.assertIn("不许制造矛盾", f._merge_system())
+
 
 if __name__ == "__main__":
     unittest.main()

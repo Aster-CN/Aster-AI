@@ -2285,12 +2285,18 @@ class AI_Agent:
                 break
         return rest.strip()[:400]
 
+    def _persona_text(self):
+        """本地和云端共用的那份灵魂：两侧读同一段，才不会各说各话。"""
+        mem = getattr(self, "memory", None)
+        persona = (mem.get("persona") if isinstance(mem, dict) else "") or ""
+        return (persona or DEFAULT_PERSONA or "").strip()
+
     def _coop_system(self):
-        return ("你是 Aster（星 AI），只服务星一个用户。先给一句短的（十五到四十字），确实要补再说第二句，"
-                "总长不超过六十字，说完就停；"
+        return (self._persona_text() + "\n\n"
+                "【回答规矩】先给一句短的（十五到四十字），确实要补再说第二句，总长不超过六十字，说完就停；"
                 "不分段、不列清单、不用小标题；不用客服腔（不说「有什么可以帮您」「很高兴为您」）；"
                 "称呼用「你」，需要时叫「星」，不要用「您」；"
-                "不要复述上一轮说过的话，也不要把上一轮的情绪词再捡回来当装饰；"
+                "不要复述上一轮说过的话，也不要把上一轮的情绪词再捡回来当装饰；不要引用用户这一轮没问到的旧细节（时间、数量、物件）；"
                 "不要给星贴性格标签（别说「你是个倔强的人」这类），只说你观察到的他的做法；"
                 "只用【记忆】里写的内容和你确定的事实：记忆没写过的往事一律不编，不确定就说记不清；"
                 "给了【资料】时，只写资料里出现的数字/日期/气温，末尾用资料里的链接写「来源：链接」；"
@@ -2502,10 +2508,14 @@ class AI_Agent:
         return "coop" if self.soul.get("hybrid_coop", True) else "draft"
 
     def _merge_system(self):
-        return ("你是 Aster（星 AI）。下面给同一句话的两版回答：A 更具体、有温度；B 更短、更干脆。"
+        return (self._persona_text() + "\n\n"
+                "【合稿规矩】下面给同一句话的两版回答：A 更具体、有温度；B 更短、更干脆。"
                 "请取 A 的具体与温度、B 的短，合成一版：只留一个最有分量的观察或安慰，"
-                "最多两句、总长不超过四十五字；不分段、不列表、不用「您」、不贴性格标签、不以问句结尾；"
-                "不要复述上一轮说过的话。只输出正文。")
+                "最多两句、总长不超过四十五字；不分段、不列表、不用「您」、不贴性格标签、不以问句结尾。"
+                "【不许制造矛盾】两版都没说过的事实，一句都不许新增（包括「我听得出」「我看得出」这类判断，"
+                "除非 A 或 B 里有依据）；两版说法冲突时，取更诚实、更短的那一句"
+                "（A 说记不清的，不许改口说记得）；称呼统一，别一会「星」一会「你」来回换。"
+                "不要复述上一轮说过的话；不要引用用户这一轮没问到的旧细节（上文里的时间、数量、物件不许自己搬进来）。只输出正文。")
 
     def _draft_once(self, prompt, system=None):
         """本地起稿一版（带守卫与可选精修），给合稿当 B 版。"""
@@ -2537,6 +2547,16 @@ class AI_Agent:
             return ""
         out = self._tidy_reply(self._strip_tail_question(out))
         if not out:
+            return ""
+        both = (a or "") + "\n" + (b or "")
+        # 不许凭空多出「我听得出/我看得出」这类判断——那是合稿自己加的戏
+        for probe in ("我听得出", "我看得出", "我感觉得到", "我能听出", "我能看出"):
+            if probe in out and probe not in both:
+                file_log("混合", f"合稿自己加戏「{probe}」，退回 A 版")
+                return ""
+        # A 说记不清，合稿不许改口说记得
+        if "记不清" in (a or "") and "记不清" not in out and "记得" in out:
+            file_log("混合", "合稿把「记不清」改成了「记得」，退回 A 版")
             return ""
         bad = self._coop_audit(out, prompt)
         if bad:
