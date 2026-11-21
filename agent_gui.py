@@ -1733,6 +1733,10 @@ def _enable_dpi():
 
 
 class AI_Agent:
+    # 回复长度上下限：全项目只此一处定义，提示词、质检、协议都引用它
+    REPLY_MIN = 5      # 少于 5 字不算回答（「是。」这类一律重试）
+    REPLY_MAX = 30     # 陪伴型方向：一句说完，不铺陈
+
     def __init__(self, root):
         self.root = root
         self.root.title(f"Aster AI - v{APP_VERSION}")
@@ -2176,7 +2180,8 @@ class AI_Agent:
                      "问天气就报温度，问新闻就给标题，资料里有几条就给几条，"
                      "不要评价这些事重不重要；末尾带上资料里的一条链接当来源。")
         return base + extra + (
-            "\n【本地约束】只回一到两句，十到三十个字；不要问「有什么可以帮您」；"
+            "\n【本地约束】只回一到两句，"
+            f"{self.REPLY_MIN}到{self.REPLY_MAX}个字；不要问「有什么可以帮您」；"
             "不要以提问结尾；不列步骤；称呼对方「星」；"
             "被问「你是谁」时，只答「我是 Aster（星 AI）」，不要给自己加别的身份；"
             "记忆里没有的事不要编：别编天气、时间、书单、别人说过的话，"
@@ -2225,7 +2230,7 @@ class AI_Agent:
     # 「长度与草稿相近，最多长三成」等于把上游的长度硬锚死）。改成：云端主写得体的一版，
     # 本地只当质检员（问句结尾/客服腔/编造的数和往事/太长），不合格就让云端带着原因重写。
     _COOP_AUDIT_WORDS = ("有什么可以帮", "很高兴为您", "希望对你有所帮助", "以上内容", "总结一下")
-    _COOP_MAX_CHARS = 70
+    _COOP_MAX_CHARS = REPLY_MAX
     # 贴标签类的词：用户没提过就冒出来，说明模型在替星下定义（「你身上有股倔劲儿」）
     _COOP_LABELS = ("倔", "敏感", "要强", "嘴硬", "心软", "固执", "刀子嘴", "好强", "倔强")
 
@@ -2293,7 +2298,8 @@ class AI_Agent:
 
     def _coop_system(self):
         return (self._persona_text() + "\n\n"
-                "【回答规矩】先给一句短的（十五到四十字），确实要补再说第二句，总长不超过六十字，说完就停；"
+                "【回答规矩】只写一到两句，"
+                f"{self.REPLY_MIN}到{self.REPLY_MAX}个字，说完就停；"
                 "不分段、不列清单、不用小标题；不用客服腔（不说「有什么可以帮您」「很高兴为您」）；"
                 "称呼用「你」，需要时叫「星」，不要用「您」；"
                 "不要复述上一轮说过的话，也不要把上一轮的情绪词再捡回来当装饰；不要引用用户这一轮没问到的旧细节（时间、数量、物件）；"
@@ -2501,7 +2507,7 @@ class AI_Agent:
 
     # ---- 合作协议：本地守约（不乱），云端保稳（保准） ----
     _PROTOCOL_UNCERTAIN = ("记不清", "不知道", "不确定", "说不好", "没记下", "不清楚", "不敢说")
-    _PROTOCOL_MAX_CHARS = 45
+    _PROTOCOL_MAX_CHARS = REPLY_MAX
     _PROTOCOL_CLAIMS = ("我记得", "我确定", "我知道你")
     _PROTOCOL_EXPERIENCE = ("睡着", "梦到", "梦里", "那天你说", "上次你说")
 
@@ -2519,7 +2525,7 @@ class AI_Agent:
                 "【三条硬约束】一、不许新增草稿里没有的事实：人名、时间、数字、事件、地点、书名一律不加；"
                 "二、草稿自评里标了「不确定」的地方，你可以说得更诚实（比如说记不清），但不许改成确定；"
                 "三、草稿已经站得住时尽量少动，短比长好。"
-                "【篇幅】不超过四十五字、最多两句；不分段、不列清单、不用小标题；"
+                f"【篇幅】不超过{self.REPLY_MAX}字、最多两句；不分段、不列清单、不用小标题；"
                 "称呼用「你」，需要时叫「星」，不用「您」；不贴性格标签；不以问句结尾；只输出正文。")
 
     def _protocol_body(self, prompt, draft, review):
@@ -2626,7 +2632,7 @@ class AI_Agent:
         return (self._persona_text() + "\n\n"
                 "【合稿规矩】下面给同一句话的两版回答：A 更具体、有温度；B 更短、更干脆。"
                 "请取 A 的具体与温度、B 的短，合成一版：只留一个最有分量的观察或安慰，"
-                "最多两句、总长不超过四十五字；不分段、不列表、不用「您」、不贴性格标签、不以问句结尾。"
+                f"最多两句、总长不超过{self.REPLY_MAX}字；不分段、不列表、不用「您」、不贴性格标签、不以问句结尾。"
                 "【不许制造矛盾】两版都没说过的事实，一句都不许新增（包括「我听得出」「我看得出」这类判断，"
                 "除非 A 或 B 里有依据）；两版说法冲突时，取更诚实、更短的那一句"
                 "（A 说记不清的，不许改口说记得）；称呼统一，别一会「星」一会「你」来回换。"
@@ -3740,13 +3746,18 @@ class AI_Agent:
         greet = self._greeting_echo(text, q)
         mat = self._material_line(prompt)
         miss = self._ungrounded(text, mat)
-        bad = (len(text) < 4 or echo or self._is_meta_reply(text)
+        bad = (len(text) < self.REPLY_MIN or len(text) > self.REPLY_MAX
+               or echo or self._is_meta_reply(text)
                or copied or asking or greet or bool(miss))
         if not bad and not (ident and "Aster" not in text):
             return soft(ans)
         file_log("本地", f"回复不合格({len(text)}字)，重试一次: {text[:30]!r}")
         # 要求写进 system，不写进用户那一轮——写进用户轮，3B 会原样把要求当成回答
         tips = ["用一句自然的中文回答，不要只回一个称呼"]
+        if len(text) < self.REPLY_MIN:
+            tips.append(f"至少写{self.REPLY_MIN}个字，把话说完整")
+        if len(text) > self.REPLY_MAX:
+            tips.append(f"短一点，{self.REPLY_MAX}字以内说完")
         if ident:
             tips.append("你的名字是 Aster")
         if echo:
@@ -3766,7 +3777,7 @@ class AI_Agent:
         except Exception as e:
             file_log("本地", f"重试失败: {e}")
             again = ""
-        ok = (len(again) >= 4
+        ok = (self.REPLY_MIN <= len(again) <= self.REPLY_MAX
               and not self._same_reply(again, text)
               and not self._is_meta_reply(again)
               and not self._echo_of_context(again, prompt)
