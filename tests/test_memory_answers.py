@@ -46,6 +46,18 @@ class MemoryAnswerTest(unittest.TestCase):
         b = Bot(dialogs(("今天有点累", "累了就歇会儿。")))
         self.assertIn("不编", b._memory_answer("你记得我喜欢什么吗"))
 
+    def test_preference_recalled_from_recent_line(self):
+        b = Bot(dialogs(("我喜欢喝不加糖的美式", "记住了，苦一点也好。")))
+        self.assertIn("不加糖的美式", b._memory_answer("你记得我喜欢喝什么吗"))
+
+    def test_learning_recalled_from_recent_line(self):
+        b = Bot(dialogs(("我最近在学吉他", "手指会疼一阵。")))
+        self.assertIn("学吉他", b._memory_answer("你记得我在学什么吗"))
+
+    def test_topic_without_match_stays_honest(self):
+        b = Bot(dialogs(("今天有点累", "累了就歇会儿。")))
+        self.assertIn("不编", b._memory_answer("你记得我喜欢喝什么吗"))
+
     def test_no_history_is_honest(self):
         b = Bot()
         self.assertIn("不编", b._memory_answer("我上次说了什么"))

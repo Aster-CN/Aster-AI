@@ -2225,7 +2225,51 @@ class AI_Agent:
     # 「长度与草稿相近，最多长三成」等于把上游的长度硬锚死）。改成：云端主写得体的一版，
     # 本地只当质检员（问句结尾/客服腔/编造的数和往事/太长），不合格就让云端带着原因重写。
     _COOP_AUDIT_WORDS = ("有什么可以帮", "很高兴为您", "希望对你有所帮助", "以上内容", "总结一下")
-    _COOP_MAX_CHARS = 120
+    _COOP_MAX_CHARS = 70
+    # 贴标签类的词：用户没提过就冒出来，说明模型在替星下定义（「你身上有股倔劲儿」）
+    _COOP_LABELS = ("倔", "敏感", "要强", "嘴硬", "心软", "固执", "刀子嘴", "好强", "倔强")
+
+    @classmethod
+    def _common_phrase(cls, a, b, need=8):
+        """a 与 b 之间 ≥need 字的公共片段；用来抓「把上一轮的话又嚼一遍」。"""
+        a, b = (a or ""), (b or "")
+        if len(a) < need or len(b) < need:
+            return ""
+        best = ""
+        for i in range(len(a) - need + 1):
+            chunk = a[i:i + need]
+            if chunk in b:
+                j = need
+                while j < 20 and i + j <= len(a) and a[i:i + j] in b:
+                    j += 1
+                cand = a[i:i + j - 1]
+                if len(cand) > len(best):
+                    best = cand
+        return best
+
+    def _last_ai_line(self, prompt):
+        """【历史】里最近一句 AI 的回答。"""
+        for line in reversed((self._history_line(prompt) or "").splitlines()):
+            s = line.strip()
+            if s.startswith("AI:"):
+                return s[3:].strip()
+        return ""
+
+    @classmethod
+    def _invented_label(cls, text, said=""):
+        """text 里出现了「倔/敏感…」这类标签，而用户自己没说过 → 返回该词。"""
+        t, s = (text or ""), (said or "")
+        for w in cls._COOP_LABELS:
+            if w in t and w not in s:
+                return w
+        return ""
+
+    @staticmethod
+    def _drop_label_sentence(text, label):
+        """把贴标签那一句拿掉，剩下的还像话就留着。"""
+        parts = re.split(r"(?<=[。！!～~？?])", text or "")
+        kept = [p for p in parts if p.strip() and label not in p]
+        return "".join(kept).strip()
 
     def _history_line(self, prompt):
         """取【历史:】那段（最近两轮），给云端当语境。"""
@@ -2242,9 +2286,12 @@ class AI_Agent:
         return rest.strip()[:400]
 
     def _coop_system(self):
-        return ("你是 Aster（星 AI），只服务星一个用户。直接给答案，一到三句，说完就停；"
+        return ("你是 Aster（星 AI），只服务星一个用户。先给一句短的（十五到四十字），确实要补再说第二句，"
+                "总长不超过六十字，说完就停；"
                 "不分段、不列清单、不用小标题；不用客服腔（不说「有什么可以帮您」「很高兴为您」）；"
                 "称呼用「你」，需要时叫「星」，不要用「您」；"
+                "不要复述上一轮说过的话，也不要把上一轮的情绪词再捡回来当装饰；"
+                "不要给星贴性格标签（别说「你是个倔强的人」这类），只说你观察到的他的做法；"
                 "只用【记忆】里写的内容和你确定的事实：记忆没写过的往事一律不编，不确定就说记不清；"
                 "给了【资料】时，只写资料里出现的数字/日期/气温，末尾用资料里的链接写「来源：链接」；"
                 "不要以问句结尾。只输出正文，不要解释、不要前缀。")
@@ -2285,6 +2332,17 @@ class AI_Agent:
         mat = self._material_line(prompt)
         if mat and self._ungrounded(t, mat):
             bad.append("编了资料里没有的数字")
+        prev = self._last_ai_line(prompt)
+        if prev:
+            dup = self._common_phrase(t, prev)
+            if dup:
+                bad.append(f"复读了上一轮「{dup[:10]}」")
+            if "记不清" in t and "记不清" in prev:
+                bad.append("又把「记不清」说了一遍")
+        said = (self._user_line(prompt) or "") + "\n" + (self._history_line(prompt) or "")
+        lab = self._invented_label(t, said)
+        if lab:
+            bad.append(f"给星贴了没根据的标签「{lab}」")
         return bad
 
     def _coop_try(self, prompt, system=None):
@@ -2494,6 +2552,14 @@ class AI_Agent:
                 return f"混合模式本地产出为空，云端也不可用：{e}", "none"
         if self._is_greeting_draft(draft):
             return draft, "hybrid·本地"   # 「晚安，星。好梦。」已经对了，别让精修改掉称呼
+        # 草稿 / 精修都可能替星下定义（「你身上有股倔劲儿」）；用户没说过就删掉那句
+        said = (self._user_line(prompt) or "") + "\n" + (self._history_line(prompt) or "")
+        lab = self._invented_label(draft, said)
+        if lab:
+            trimmed = self._drop_label_sentence(draft, lab)
+            file_log("混合", f"草稿给星贴了标签「{lab}」，已去掉那句: {draft[:30]!r}")
+            if len(trimmed) >= 6:
+                draft = trimmed
         if len(draft) < 6:
             # 「星。」「……星。」这种退化草稿，精修救不回来，直接让云端重答
             file_log("混合", f"草稿过短({len(draft)}字)，改由云端作答: {draft!r}")
@@ -2517,7 +2583,14 @@ class AI_Agent:
             file_log("混合", f"精修失败: {e}")
             return draft, "hybrid·本地(精修失败)"
         if self._polish_ok(draft, polished):
-            return self._tidy_reply(polished.strip()), "hybrid·本地精修"
+            out = self._tidy_reply(polished.strip())
+            lab2 = self._invented_label(out, said)
+            if lab2:
+                trimmed = self._drop_label_sentence(out, lab2)
+                file_log("混合", f"精修给星贴了标签「{lab2}」，已去掉那句: {out[:30]!r}")
+                if len(trimmed) >= 6:
+                    out = trimmed
+            return out, "hybrid·本地精修"
         file_log("混合", f"精修被退回: {(polished or '')[:60]!r}")
         return draft, "hybrid·本地(精修退回)"
 
@@ -3085,6 +3158,14 @@ class AI_Agent:
     _LAST_Q = re.compile(r"(上次说|上次聊|刚才说|我刚说|上一条|我说了什么|说了什么)")
     _FIRST_Q = re.compile(r"(第一次|之前聊过|那次|昨天|以前|好久)")
 
+    # 「记得我……吗」里的主题词：命中就在最近说过的话里找那一句，找不到才说记不清
+    _MEMORY_TOPICS = (
+        (re.compile(r"(喜欢|爱吃|爱喝|偏好)"), re.compile(r"(喜欢|爱喝|爱吃|偏好|最常喝|最常吃)")),
+        (re.compile(r"(在学|在练|学什么|练什么|乐器)"), re.compile(r"(在学|学吉他|学琴|练琴|在练|上课)")),
+        (re.compile(r"(工作|上班|职业)"), re.compile(r"(工作|上班|公司|加班|离职|辞职)")),
+        (re.compile(r"(名字|叫我)"), re.compile(r"(我叫|叫我|名字)")),
+    )
+
     def _memory_answer(self, text):
         """「你记得…」这类问题直接引用真实对话，宁可说记不清，也不许现编场景。"""
         q = (text or "").strip()
@@ -3102,6 +3183,13 @@ class AI_Agent:
             if not users:
                 return "这会儿对话里还没有你说的上一句，我不编。"
             return f"你上一条说的是「{users[-1][:40]}」。"
+        # 「记得我喜欢什么/在学什么」——先在同段对话里找出那一句，别一律回「记不清」
+        for ask, said in self._MEMORY_TOPICS:
+            if ask.search(q):
+                for line in reversed(users):
+                    if said.search(line) and len(line) >= 4:
+                        return f"记得，你说过「{line[:40]}」。"
+                break
         if self._FIRST_Q.search(q):
             if not users:
                 return "这会儿还没有能对上号的往事，我不编。"
