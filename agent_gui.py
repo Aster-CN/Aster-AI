@@ -2230,6 +2230,7 @@ class AI_Agent:
     # 「长度与草稿相近，最多长三成」等于把上游的长度硬锚死）。改成：云端主写得体的一版，
     # 本地只当质检员（问句结尾/客服腔/编造的数和往事/太长），不合格就让云端带着原因重写。
     _COOP_AUDIT_WORDS = ("有什么可以帮", "很高兴为您", "希望对你有所帮助", "以上内容", "总结一下")
+    _META_OPEN = ("先想问", "我想先问", "想先问", "先问一句", "想问一句", "先说一句")
     _COOP_MAX_CHARS = REPLY_MAX
     # 贴标签类的词：用户没提过就冒出来，说明模型在替星下定义（「你身上有股倔劲儿」）
     _COOP_LABELS = ("倔", "敏感", "要强", "嘴硬", "心软", "固执", "刀子嘴", "好强", "倔强")
@@ -2306,6 +2307,7 @@ class AI_Agent:
                 "不要给星贴性格标签（别说「你是个倔强的人」这类），只说你观察到的他的做法；"
                 "只用【记忆】里写的内容和你确定的事实：记忆没写过的往事一律不编，不确定就说记不清；"
                 "给了【资料】时，只写资料里出现的数字/日期/气温，末尾用资料里的链接写「来源：链接」；"
+                "不要用「先想问」「我想问一句」这类半截开头，直接把话说完；"
                 "不要以问句结尾。只输出正文，不要解释、不要前缀。")
 
     def _coop_body(self, prompt):
@@ -2355,6 +2357,13 @@ class AI_Agent:
         lab = self._invented_label(t, said)
         if lab:
             bad.append(f"给星贴了没根据的标签「{lab}」")
+        if any(t.startswith(w) for w in self._META_OPEN):
+            bad.append("开头是半截话（先想问…）")
+        now = self._user_line(prompt) or ""
+        for group in self._OLD_EVENT_GROUPS:
+            if any(w in t for w in group) and not any(w in now for w in group):
+                word = next(w for w in group if w in t)
+                bad.append(f"把上一轮的事搬进来了「{word}」")
         return bad
 
     def _coop_try(self, prompt, system=None):
@@ -2510,6 +2519,44 @@ class AI_Agent:
     _PROTOCOL_MAX_CHARS = REPLY_MAX
     _PROTOCOL_CLAIMS = ("我记得", "我确定", "我知道你")
     _PROTOCOL_EXPERIENCE = ("睡着", "梦到", "梦里", "那天你说", "上次你说")
+    # 这些词代表「一件具体发生在他身上的事」。草稿里出现、而这一轮和上文都没提过，
+    # 就是 3B 把上文串味了（实测：「嗯，我再想想」讲换工作，被答成「睡不着就多躺会儿」）。
+    # 按意思分组：星说「失眠」也算提过睡眠这一摊，草稿说「睡不着」不算凭空安事。
+    _MISREAD_GROUPS = (
+        ("睡不着", "失眠", "熬夜", "睡"),
+        ("哭了", "哭"),
+        ("梦见", "梦到", "梦"),
+        ("吵架", "吵"),
+        ("辞职", "离职", "换工作"),
+        ("加班",),
+        ("发火", "生气"),
+        ("生病", "发烧"),
+    )
+
+    # 一次性事件：这一轮没提，就不许从上一轮搬过来当背景（实测「我不知道该不该继续」被答成
+    # 「刚吵完心气还乱着」——那是三条消息之前的事）。持续话题（换工作）不在此列。
+    _OLD_EVENT_GROUPS = (
+        ("吵架", "吵"),
+        ("加班",),
+        ("失眠", "睡不着", "熬夜"),
+        ("哭了", "哭"),
+        ("生病", "发烧"),
+        ("发火", "生气"),
+        ("梦见", "梦到"),
+    )
+
+    def _misread_word(self, text, prompt):
+        """返回草稿里凭空安到星身上的那个词；没有就是空串。
+
+        对照的是整段 prompt（记忆 + 最近对话 + 这一句），不是 `_history_line()`——
+        后者为了喂模型只切到第一个「用户:」，会把上一轮真正说过的话漏掉。
+        """
+        t = text or ""
+        said = f"{self._memory_line(prompt)}\n{prompt or ''}"
+        for group in self._MISREAD_GROUPS:
+            if any(w in t for w in group) and not any(w in said for w in group):
+                return next(w for w in group if w in t)
+        return ""
 
     def _protocol_review(self, draft):
         """本地草稿的自评：只交代「篇幅、有没有拿不准」，不替云端下结论。"""
@@ -2525,8 +2572,10 @@ class AI_Agent:
                 "【三条硬约束】一、不许新增草稿里没有的事实：人名、时间、数字、事件、地点、书名一律不加；"
                 "二、草稿自评里标了「不确定」的地方，你可以说得更诚实（比如说记不清），但不许改成确定；"
                 "三、草稿已经站得住时尽量少动，短比长好。"
+                "【语义纠错权】草稿把星这一轮说的话理解错了（例如星说的是换工作，草稿却答成睡不着），"
+                "你可以整句重写，只围绕星这一轮真正说的那件事；这种情况下允许改动指代与话题，但仍然不许新增事实。"
                 f"【篇幅】不超过{self.REPLY_MAX}字、最多两句；不分段、不列清单、不用小标题；"
-                "称呼用「你」，需要时叫「星」，不用「您」；不贴性格标签；不以问句结尾；只输出正文。")
+                "称呼用「你」，需要时叫「星」，不用「您」；不贴性格标签；不许用「先想问」这类半截开头；不以问句结尾；只输出正文。")
 
     def _protocol_body(self, prompt, draft, review):
         parts = []
@@ -2585,6 +2634,9 @@ class AI_Agent:
             m = re.search(pat, t)
             if m and m.group(0) not in (draft or ""):
                 bad.append(f"替星下了判断「{m.group(0)[:12]}」")
+        wrong = self._misread_word(t, prompt)
+        if wrong and wrong not in (draft or ""):
+            bad.append(f"给星安了没发生的事「{wrong}」")
         return bad
 
     def _protocol_try(self, prompt, system=None):
@@ -2604,6 +2656,10 @@ class AI_Agent:
         if (self._is_greeting_draft(draft) or self._emotion_reply(q) == draft):
             file_log("协议", f"草稿已经站得住，不再成稿: {draft[:30]!r}")
             return draft, "hybrid·本地草稿"
+        wrong = self._misread_word(draft, prompt)
+        if wrong:
+            file_log("协议", f"草稿把星的话读错了（凭空多出「{wrong}」），走纠偏")
+            return self._protocol_correct(prompt, draft, wrong)
         review = self._protocol_review(draft)
         try:
             body = self._protocol_body(prompt, draft, review)
@@ -2615,10 +2671,50 @@ class AI_Agent:
         if not out:
             return draft, "hybrid·本地草稿"
         bad = self._protocol_audit(out, draft, prompt)
-        if bad:
-            file_log("协议", f"成稿越界（{'、'.join(bad)}），用本地草稿")
+        if not bad:
+            return out, "hybrid·成稿"
+        # 成稿越界时别急着退回草稿：草稿本身可能就是跑题的那一版（实测「你觉得我是个什么样的人」
+        # 的本地草稿答成「话到嘴边说不出」）。先让云端带着问题改一版，仍不行才另起一条云端稿。
+        file_log("协议", f"成稿越界（{'、'.join(bad[:3])}），让云端按协议改一版")
+        try:
+            body = (self._protocol_body(prompt, draft, review)
+                    + f"\n【上一版】{out[:200]}"
+                    + f"\n【上一版的问题】{'、'.join(bad)}；请在协议内重写，只输出正文。")
+            again = (self.chat_req("cloud", body, self._protocol_system()) or "").strip()
+            again = self._tidy_reply(self._strip_tail_question(again))
+        except Exception as e:
+            file_log("协议", f"改稿失败: {e}")
+            again = ""
+        if again and not self._protocol_audit(again, draft, prompt):
+            return again, "hybrid·成稿(重写)"
+        fixed, tag = self._coop_try(prompt, system)
+        if fixed:
+            return fixed, tag
+        file_log("协议", "云端两版都不合格，用本地草稿")
+        return draft, "hybrid·本地草稿"
+
+    def _protocol_correct(self, prompt, draft, wrong):
+        """草稿跑题时的纠偏：云端按星这一轮真正说的事重写，仍然按协议验收。"""
+        line = (self._user_line(prompt) or "").strip()
+        body = (self._coop_body(prompt)
+                + f"\n【本地草稿】{draft}"
+                + f"\n【纠正】草稿把星的话理解错了：星这一轮说的是「{line[:30]}」，"
+                  f"草稿里却扯到了「{wrong}」——这件事星没提过，不许写。"
+                  "请围绕星真正说的那件事，重写一句短的。")
+        system = (self._coop_system()
+                  + "\n【这一版是纠偏稿】不许新增事实，不许再提草稿里那个没发生的事。")
+        out = ""
+        try:
+            out = (self.chat_req("cloud", body, system) or "").strip()
+            out = self._tidy_reply(self._strip_tail_question(out))
+        except Exception as e:
+            file_log("协议", f"纠偏失败，用本地草稿: {e}")
             return draft, "hybrid·本地草稿"
-        return out, "hybrid·成稿"
+        bad = self._protocol_audit(out, "", prompt) if out else ["空"]
+        if out and not bad:
+            return out, "hybrid·纠偏"
+        file_log("协议", f"纠偏稿不合格（{'、'.join(bad[:3])}），用本地草稿")
+        return draft, "hybrid·本地草稿"
 
     def _hybrid_strategy(self):
         """混合模式走哪条路：protocol＝合作协议（本地草稿+自评，云端保稳成稿，默认）；
