@@ -2499,13 +2499,128 @@ class AI_Agent:
         file_log("混合", "接地重答仍不接地，保留第一次答案")
         return out
 
+    # ---- 合作协议：本地守约（不乱），云端保稳（保准） ----
+    _PROTOCOL_UNCERTAIN = ("记不清", "不知道", "不确定", "说不好", "没记下", "不清楚", "不敢说")
+    _PROTOCOL_MAX_CHARS = 45
+    _PROTOCOL_CLAIMS = ("我记得", "我确定", "我知道你")
+    _PROTOCOL_EXPERIENCE = ("睡着", "梦到", "梦里", "那天你说", "上次你说")
+
+    def _protocol_review(self, draft):
+        """本地草稿的自评：只交代「篇幅、有没有拿不准」，不替云端下结论。"""
+        d = (draft or "").strip()
+        return {"chars": len(d),
+                "uncertain": [w for w in self._PROTOCOL_UNCERTAIN if w in d],
+                "ends_ask": d.rstrip().endswith(("？", "?"))}
+
+    def _protocol_system(self):
+        return (self._persona_text() + "\n\n"
+                "【你在合作协议里的角色：成稿方】本地那台小模型已经先写了一版草稿，还附了它自己的自评。"
+                "你只做一件事：把草稿成稿——顺措辞、必要处补半句衔接，让它像 Aster 说的话。"
+                "【三条硬约束】一、不许新增草稿里没有的事实：人名、时间、数字、事件、地点、书名一律不加；"
+                "二、草稿自评里标了「不确定」的地方，你可以说得更诚实（比如说记不清），但不许改成确定；"
+                "三、草稿已经站得住时尽量少动，短比长好。"
+                "【篇幅】不超过四十五字、最多两句；不分段、不列清单、不用小标题；"
+                "称呼用「你」，需要时叫「星」，不用「您」；不贴性格标签；不以问句结尾；只输出正文。")
+
+    def _protocol_body(self, prompt, draft, review):
+        parts = []
+        mem = self._memory_line(prompt)
+        if mem:
+            parts.append(f"【记忆】{mem}")
+        hist = self._history_line(prompt)
+        if hist:
+            parts.append(f"【最近对话】{hist}")
+        mat = self._material_line(prompt)
+        if mat:
+            parts.append(f"【资料】{mat[:1500]}")
+        line = f"篇幅{review['chars']}字"
+        if review["uncertain"]:
+            line += "；拿不准：" + "、".join(review["uncertain"])
+        else:
+            line += "；没有需要标注的拿不准"
+        parts.append(f"【本地草稿】{draft}")
+        parts.append(f"【本地自评】{line}")
+        parts.append(f"【用户刚才说】{self._user_line(prompt)}")
+        return "\n".join(parts)
+
+    @classmethod
+    def _new_facts(cls, text, *sources):
+        """成稿里出现、但草稿和资料/记忆里都没有的数字——云端自己补的事实。"""
+        pool = "\n".join(s or "" for s in sources)
+        out = []
+        for f in re.findall(r"\d+(?:\.\d+)?", text or ""):
+            if len(f) == 1 and f.isdigit() and int(f) <= 9:
+                continue
+            if f not in pool:
+                out.append(f)
+        return out
+
+    def _protocol_audit(self, text, draft, prompt):
+        """按协议验收成稿：越界就退回草稿，不做二次重写（协议只给一次机会）。"""
+        bad = self._coop_audit(text, prompt)
+        t = (text or "").strip()
+        if len(t) > self._PROTOCOL_MAX_CHARS:
+            bad.append("超出协议篇幅")
+        miss = self._new_facts(t, draft, self._material_line(prompt),
+                               self._memory_line(prompt))
+        if miss:
+            bad.append("云端自己补了数字「" + "、".join(miss[:2]) + "」")
+        rev = self._protocol_review(draft)
+        if rev["uncertain"] and not any(w in t for w in self._PROTOCOL_UNCERTAIN):
+            bad.append("把草稿里的拿不准改成了确定")
+        for probe in self._PROTOCOL_CLAIMS:
+            if probe in t and probe not in (draft or ""):
+                bad.append(f"云端自己断言「{probe}」")
+        said = (self._user_line(prompt) or "") + "\n" + (self._history_line(prompt) or "")
+        for w in self._PROTOCOL_EXPERIENCE:
+            if w in t and w not in (draft or "") and w not in said:
+                bad.append(f"替星补了经历「{w}」")
+        for pat in (r"你(?:是|属于)个?[^。！？]{0,10}的人", r"你心里[^。！？]{0,12}"):
+            m = re.search(pat, t)
+            if m and m.group(0) not in (draft or ""):
+                bad.append(f"替星下了判断「{m.group(0)[:12]}」")
+        return bad
+
+    def _protocol_try(self, prompt, system=None):
+        """协议流程：本地写一版+自评 → 云端成稿 → 按协议验收；任何一步不合格就用草稿。"""
+        draft = ""
+        try:
+            draft = (self.chat_req("local", self._local_prompt(prompt),
+                                   self._local_system(system)) or "").strip()
+            draft = self._local_guard(prompt, system, draft, self._user_line(prompt)) or ""
+        except Exception as e:
+            file_log("协议", f"本地草稿失败: {e}")
+        if not draft:
+            return None, ""
+        draft = self._tidy_reply(draft)
+        # 草稿已经对的地方（寒暄、情绪、极短句）就别送去成稿了：改一次只会变淡
+        q = self._user_line(prompt)
+        if (self._is_greeting_draft(draft) or self._emotion_reply(q) == draft):
+            file_log("协议", f"草稿已经站得住，不再成稿: {draft[:30]!r}")
+            return draft, "hybrid·本地草稿"
+        review = self._protocol_review(draft)
+        try:
+            body = self._protocol_body(prompt, draft, review)
+            out = (self.chat_req("cloud", body, self._protocol_system()) or "").strip()
+            out = self._tidy_reply(self._strip_tail_question(out))
+        except Exception as e:
+            file_log("协议", f"云端成稿失败，用本地草稿: {e}")
+            return draft, "hybrid·本地草稿"
+        if not out:
+            return draft, "hybrid·本地草稿"
+        bad = self._protocol_audit(out, draft, prompt)
+        if bad:
+            file_log("协议", f"成稿越界（{'、'.join(bad)}），用本地草稿")
+            return draft, "hybrid·本地草稿"
+        return out, "hybrid·成稿"
+
     def _hybrid_strategy(self):
-        """混合模式走哪条路：coop＝云端主写、本地质检；draft＝本地起稿、云端精修；
-        merge＝两边各写一版再合稿（学对方优点：A 的具体温度 + B 的短）。"""
+        """混合模式走哪条路：protocol＝合作协议（本地草稿+自评，云端保稳成稿，默认）；
+        coop＝云端主写、本地质检；draft＝本地起稿、云端精修；merge＝两版合稿。"""
         mode = str(self.soul.get("hybrid_strategy") or "").strip().lower()
-        if mode in ("coop", "draft", "merge"):
+        if mode in ("coop", "draft", "merge", "protocol"):
             return mode
-        return "coop" if self.soul.get("hybrid_coop", True) else "draft"
+        return "protocol" if self.soul.get("hybrid_coop", True) else "draft"
 
     def _merge_system(self):
         return (self._persona_text() + "\n\n"
@@ -2593,7 +2708,12 @@ class AI_Agent:
             except Exception as e:
                 file_log("混合", f"云端直答失败，回落本地: {e}")
         strat = self._hybrid_strategy()
-        if strat == "merge":
+        if strat == "protocol":
+            ans, tag = self._protocol_try(prompt, system)
+            if ans:
+                return ans, tag
+            file_log("协议", "协议两步都没站住，回落到普通草稿路径")
+        elif strat == "merge":
             a_ans = None
             try:
                 a_ans, _ = self._coop_try(prompt, system)

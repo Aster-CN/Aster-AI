@@ -13,7 +13,7 @@ class Fake(core.AI_Agent):
     """不跑 __init__，只替换 chat_req。"""
 
     def __init__(self, cloud=(), local=()):
-        self.soul = {"local_ready": True,
+        self.soul = {"local_ready": True, "hybrid_strategy": "coop",
                      "backends": {"cloud": {"api_key": "k", "model": "m"}}}
         self._cloud = list(cloud)
         self._local = list(local)
@@ -77,6 +77,7 @@ class CoopPathTest(unittest.TestCase):
         a = Fake(cloud=["累了就歇会儿，我在这儿。"],
                  local=["累了就歇会儿，我在这儿。"])
         a.soul["hybrid_coop"] = False
+        a.soul.pop("hybrid_strategy", None)
         ans, label = a._hybrid_chat(PROMPT)
         self.assertEqual(ans, "累了就歇会儿，我在这儿。")
         self.assertEqual([c[0] for c in a.calls][:1], ["local"])
@@ -141,18 +142,21 @@ class StrategyTest(unittest.TestCase):
         a.soul = soul
         return a
 
-    def test_default_is_coop(self):
-        self.assertEqual(self._a({})._hybrid_strategy(), "coop")
+    def test_default_is_protocol(self):
+        self.assertEqual(self._a({})._hybrid_strategy(), "protocol")
+
+    def test_explicit_coop(self):
+        self.assertEqual(self._a({"hybrid_strategy": "coop"})._hybrid_strategy(), "coop")
 
     def test_explicit_draft(self):
         self.assertEqual(self._a({"hybrid_strategy": "draft"})._hybrid_strategy(), "draft")
 
     def test_legacy_bool_still_works(self):
         self.assertEqual(self._a({"hybrid_coop": False})._hybrid_strategy(), "draft")
-        self.assertEqual(self._a({"hybrid_coop": True})._hybrid_strategy(), "coop")
+        self.assertEqual(self._a({"hybrid_coop": True})._hybrid_strategy(), "protocol")
 
     def test_unknown_value_falls_back(self):
-        self.assertEqual(self._a({"hybrid_strategy": "nonsense"})._hybrid_strategy(), "coop")
+        self.assertEqual(self._a({"hybrid_strategy": "nonsense"})._hybrid_strategy(), "protocol")
 
 
 if __name__ == "__main__":
