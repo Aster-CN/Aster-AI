@@ -2494,11 +2494,55 @@ class AI_Agent:
         return out
 
     def _hybrid_strategy(self):
-        """混合模式走哪条路：coop＝云端主写、本地质检；draft＝本地起稿、云端精修（对照组）。"""
+        """混合模式走哪条路：coop＝云端主写、本地质检；draft＝本地起稿、云端精修；
+        merge＝两边各写一版再合稿（学对方优点：A 的具体温度 + B 的短）。"""
         mode = str(self.soul.get("hybrid_strategy") or "").strip().lower()
-        if mode in ("coop", "draft"):
+        if mode in ("coop", "draft", "merge"):
             return mode
         return "coop" if self.soul.get("hybrid_coop", True) else "draft"
+
+    def _merge_system(self):
+        return ("你是 Aster（星 AI）。下面给同一句话的两版回答：A 更具体、有温度；B 更短、更干脆。"
+                "请取 A 的具体与温度、B 的短，合成一版：只留一个最有分量的观察或安慰，"
+                "最多两句、总长不超过四十五字；不分段、不列表、不用「您」、不贴性格标签、不以问句结尾；"
+                "不要复述上一轮说过的话。只输出正文。")
+
+    def _draft_once(self, prompt, system=None):
+        """本地起稿一版（带守卫与可选精修），给合稿当 B 版。"""
+        try:
+            d = (self.chat_req("local", self._local_prompt(prompt),
+                               self._local_system(system)) or "").strip()
+        except Exception as e:
+            file_log("混合", f"合稿：本地起稿失败: {e}")
+            return ""
+        d = self._local_guard(prompt, system, d, self._user_line(prompt)) or ""
+        if not d:
+            return ""
+        if not self.soul.get("hybrid_polish", True):
+            return d
+        try:
+            pol = self._hybrid_polish(d, prompt)
+        except Exception as e:
+            file_log("混合", f"合稿：精修失败: {e}")
+            return d
+        return self._tidy_reply(pol.strip()) if self._polish_ok(d, pol) else d
+
+    def _merge_try(self, prompt, a, b):
+        """把 A（云端主写）与 B（本地起稿）合成一版；不合格就返回空，让调用方退回 A。"""
+        body = f"【A】{a}\n【B】{b}\n【用户刚才说】{self._user_line(prompt)}"
+        try:
+            out = (self.chat_req("cloud", body, self._merge_system()) or "").strip()
+        except Exception as e:
+            file_log("混合", f"合稿失败: {e}")
+            return ""
+        out = self._tidy_reply(self._strip_tail_question(out))
+        if not out:
+            return ""
+        bad = self._coop_audit(out, prompt)
+        if bad:
+            file_log("混合", f"合稿不合格({'、'.join(bad)})，退回 A 版")
+            return ""
+        return out
 
     def _hybrid_chat(self, prompt, system=None):
         """合作模式：云端主写（带记忆/资料/语气样例），本地只做质检；云端不可用时回落地草木稿。"""
@@ -2528,7 +2572,24 @@ class AI_Agent:
                 return self._cloud_answer(prompt, system), "hybrid·资料直答"
             except Exception as e:
                 file_log("混合", f"云端直答失败，回落本地: {e}")
-        if self._hybrid_strategy() == "coop":
+        strat = self._hybrid_strategy()
+        if strat == "merge":
+            a_ans = None
+            try:
+                a_ans, _ = self._coop_try(prompt, system)
+            except Exception as e:
+                file_log("混合", f"合稿：A 版失败: {e}")
+            b_ans = self._draft_once(prompt, system)
+            if a_ans and b_ans:
+                merged = self._merge_try(prompt, a_ans, b_ans)
+                if merged:
+                    return merged, "hybrid·合稿"
+            if a_ans:
+                return a_ans, "hybrid·合作"
+            if b_ans:
+                return b_ans, "hybrid·本地精修"
+            file_log("混合", "合稿两边都空，回落到普通草稿路径")
+        elif strat == "coop":
             try:
                 ans, tag = self._coop_try(prompt, system)
             except Exception as e:

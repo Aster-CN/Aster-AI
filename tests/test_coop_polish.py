@@ -113,5 +113,44 @@ class CoopRewriteTest(unittest.TestCase):
         self.assertEqual((ans, tag), (None, ""))
 
 
+@SILENT
+class MergeStrategyTest(unittest.TestCase):
+    def _agent(self, cloud, local):
+        f = Fake(cloud=cloud, local=local)
+        f.soul.update({"hybrid_strategy": "merge", "hybrid_polish": False, "local_ready": True})
+        f.memory = {"recent_dialogs": [], "knowledge_db": []}
+        f.calls = []
+        return f
+
+    def test_merge_combines_both_versions(self):
+        a = "孤独像话到嘴边绕一圈又咽回去，屋里没人应声。"
+        b = "是心里空了一块。"
+        m = "孤独就是话到嘴边又咽回去。"
+        f = self._agent(cloud=[a, m], local=[b])
+        p = "时间:2026-11-21 20:00\n记忆:\n历史:\n用户: 说说孤独是什么感觉"
+        ans, tag = f._hybrid_chat(p)
+        self.assertEqual(tag, "hybrid·合稿")
+        self.assertEqual(ans, m)
+        # 合稿请求里必须同时看到 A 与 B
+        self.assertIn("【A】", f.calls[-1][1])
+        self.assertIn("【B】", f.calls[-1][1])
+
+    def test_bad_merge_falls_back_to_a(self):
+        a = "孤独像话到嘴边绕一圈又咽回去，屋里没人应声。"
+        b = "是心里空了一块。"
+        f = self._agent(cloud=[a, "你是那种敏感的人，别多想。"], local=[b])
+        p = "时间:2026-11-21 20:00\n记忆:\n历史:\n用户: 说说孤独是什么感觉"
+        ans, tag = f._hybrid_chat(p)
+        self.assertEqual(tag, "hybrid·合作")
+        self.assertEqual(ans, a)
+
+    def test_merge_without_draft_returns_a(self):
+        a = "累了就歇会儿，我在这儿。"
+        f = self._agent(cloud=[a], local=[""])
+        p = "时间:2026-11-21 20:00\n记忆:\n历史:\n用户: 我今天有点累"
+        ans, tag = f._hybrid_chat(p)
+        self.assertEqual((ans, tag), (a, "hybrid·合作"))
+
+
 if __name__ == "__main__":
     unittest.main()
