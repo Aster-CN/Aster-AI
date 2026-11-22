@@ -88,6 +88,18 @@ def ai_ok(text, lo=5, hi=160):
     return True
 
 
+def strip_tail_sentence(text):
+    """把结尾的问句整句剥掉（r1 之后发现：自产语料里的问句尾会把模型带偏）。
+
+    例："今天辛苦了。早点睡吧？" -> "今天辛苦了。"
+    """
+    t = (text or "").strip()
+    parts = [p for p in re.split(r"(?<=[。！!；;])", t) if p.strip()]
+    while parts and TAIL_Q.search(parts[-1]):
+        parts.pop()
+    return "".join(parts).strip()
+
+
 def user_ok(text):
     u = (text or "").strip()
     if not (2 <= len(u) <= 60):
@@ -167,6 +179,8 @@ def cmd_build(args):
 
     def add(q, a, src):
         q, a = (q or "").strip(), (a or "").strip()
+        if getattr(args, "strip_tail", False):
+            a = strip_tail_sentence(a)
         if not user_ok(q) or not ai_ok(a, 4, args.max_len):
             return
         k = norm(q)
@@ -196,6 +210,20 @@ def cmd_build(args):
         add_msgs(r.get("messages"), "anchor")
     for r in legacy_rows:
         add_msgs(r.get("messages"), "legacy")
+
+    # 短答配平：短句（< 14 字）占比过高会把模型教成只会说一句半
+    ratio = float(getattr(args, "max_short_ratio", 0) or 0)
+    short_n = sum(1 for r in rows if len(r["a"]) < 14)
+    if ratio and rows and short_n > ratio * len(rows):
+        allowed = int(ratio * len(rows))
+        kept, seen_short = [], 0
+        for r in rows:
+            if len(r["a"]) < 14:
+                seen_short += 1
+                if seen_short > allowed:
+                    continue
+            kept.append(r)
+        rows = kept
 
     out = []
     for r in rows:
@@ -312,7 +340,8 @@ def cmd_round(args):
     cmd_harvest(argparse.Namespace(db=args.own_db, out=own))
     stats = cmd_build(argparse.Namespace(
         own=own, legacy=args.legacy, anchors=args.anchors,
-        persona_from=args.home, out=dataset, max_len=160))
+        persona_from=args.home, out=dataset, max_len=160,
+        strip_tail=True, max_short_ratio=0.3))
     cmd_train(argparse.Namespace(dataset=dataset, out=adapter, init_lora=args.init_lora,
                                  lr=args.lr, epochs=args.epochs, seq=args.seq, accum=args.accum))
     cmd_gguf(argparse.Namespace(merged=merged, out=gguf_dir, name="aster-3b-" + args.name))
@@ -360,6 +389,8 @@ def main():
     b.add_argument("--persona-from", default="")
     b.add_argument("--out", required=True)
     b.add_argument("--max-len", type=int, default=160)
+    b.add_argument("--strip-tail", action="store_true", help="先把结尾问句剥掉再判合格")
+    b.add_argument("--max-short-ratio", type=float, default=0.0, help="短答（<14字）最多占比")
     b.set_defaults(func=cmd_build)
 
     t = sub.add_parser("train")
