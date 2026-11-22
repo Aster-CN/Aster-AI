@@ -44,6 +44,8 @@ def main():
     ap.add_argument("--steps", type=int, default=0, help="只跑 N 步（0=跑满），用于试跑")
     ap.add_argument("--base", default=BASE)
     ap.add_argument("--init-lora", default="", help="先把已有 LoRA 并进底座（基于现役模型继续训）")
+    ap.add_argument("--targets", default="q_proj,v_proj",
+                    help="LoRA 挂载的模块，逗号分隔；扩层模型建议全挂")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
@@ -61,7 +63,7 @@ def main():
         model = model.merge_and_unload()
 
     cfg = LoraConfig(task_type="CAUSAL_LM", r=8, lora_alpha=16,
-                     target_modules=["q_proj", "v_proj"],
+                     target_modules=[t.strip() for t in args.targets.split(",") if t.strip()],
                      lora_dropout=0.05, bias="none")
     model = get_peft_model(model, cfg)
     model.print_trainable_parameters()

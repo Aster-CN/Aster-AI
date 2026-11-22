@@ -1,30 +1,47 @@
-# -*- coding: utf-8 -*-
-"""把 LoRA adapter 合回基座，存一份 fp16 模型供转 GGUF。"""
+"""把 LoRA 适配器合并进底座，输出一个完整 HF 目录（bf16）。
+
+用法：
+    python merge_lora.py --base <hf-dir> --adapter <lora-dir> --out <hf-dir>
+"""
+
+import argparse
+import io
+import json
 import os
-import sys
+import shutil
 
 import torch
-from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer
-
-BASE = r"D:\Aster_AI\models\qwen2.5-3b-instruct"
-ADAPTER = r"D:\Aster_AI\train-out\aster-3b\adapter"
-MERGED = r"D:\Aster_AI\train-out\aster-3b\merged"
 
 
 def main():
-    print("加载基座…", flush=True)
-    model = AutoModelForCausalLM.from_pretrained(
-        BASE, torch_dtype=torch.float16, trust_remote_code=True,
-        low_cpu_mem_usage=True, device_map="cpu")
-    print("合并 adapter…", flush=True)
-    model = PeftModel.from_pretrained(model, ADAPTER)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--adapter", required=True)
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args()
+
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from peft import PeftModel
+
+    print("加载底座（CPU/bf16）…", flush=True)
+    model = AutoModelForCausalLM.from_pretrained(args.base, torch_dtype=torch.bfloat16,
+                                                 device_map=None, low_cpu_mem_usage=True)
+    print("合并 LoRA …", flush=True)
+    model = PeftModel.from_pretrained(model, args.adapter)
     model = model.merge_and_unload()
-    os.makedirs(MERGED, exist_ok=True)
-    model.save_pretrained(MERGED, safe_serialization=True, max_shard_size="2GB")
-    AutoTokenizer.from_pretrained(ADAPTER).save_pretrained(MERGED)
-    print("MERGED OK ->", MERGED)
+    model.eval()
+
+    os.makedirs(args.out, exist_ok=True)
+    print("保存 …", flush=True)
+    model.save_pretrained(args.out, safe_serialization=True, max_shard_size="4GB")
+    tok = AutoTokenizer.from_pretrained(args.base)
+    tok.save_pretrained(args.out)
+    for name in ("config.json", "generation_config.json"):
+        src = os.path.join(args.base, name)
+        if os.path.exists(src):
+            shutil.copy2(src, os.path.join(args.out, name))
+    print("完成 →", args.out)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
