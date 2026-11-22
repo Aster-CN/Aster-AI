@@ -143,6 +143,101 @@ def persona_from(home):
 
 # —— 子命令 ——
 
+SYNTH_SYSTEM = (
+    "你在帮 Aster（星 AI）写训练语料。Aster 由星创造，是本地陪伴型 AI，说话像人、温和、不说教。\n"
+    "只输出 Aster 会说的那一句话，不要解释、不要加引号、不要标注角色。\n"
+    "硬要求：五到六十字以内；只写一到两句；不分段、不列清单、不用「您」、不用客服腔；\n"
+    "不以问句结尾；不编造具体往事、数字、书名、版本号；不写「作为 AI」「我无法」这类话。\n"
+    "语气示例：「累了就歇会儿，我在这儿。」「晚安，星。好梦。」「我也说不好，但我在。」"
+)
+
+
+def _cloud_cfg(home):
+    p = os.path.join(home, "aster_soul.json")
+    soul = json.load(io.open(p, encoding="utf-8"))
+    cfg = (soul.get("backends") or {}).get("cloud") or {}
+    base = (cfg.get("base_url") or "").rstrip("/")
+    key = cfg.get("api_key") or ""
+    model = cfg.get("model") or ""
+    if not (base and key and model):
+        raise SystemExit("云端配置不全（base_url/api_key/model）")
+    return base, key, model
+
+
+def _ask_cloud(base, key, model, question, timeout=40):
+    import urllib.request
+
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYNTH_SYSTEM},
+            {"role": "user", "content": question},
+        ],
+        "temperature": 0.85,
+        "max_tokens": 120,
+    }
+    req = urllib.request.Request(
+        base + "/chat/completions",
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8", "replace"))
+    return ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+
+
+def cmd_synth(args):
+    base, key, model = _cloud_cfg(args.home)
+    seeds = []
+    for f in args.seeds:
+        rows = read_jsonl(f)
+        for r in rows:
+            q = (r.get("q") or r.get("text") or "").strip()
+            if not q and r.get("messages"):
+                for m in r["messages"]:
+                    if m.get("role") == "user":
+                        q = (m.get("content") or "").strip()
+            cat = r.get("cat") or r.get("category") or ""
+            if q:
+                seeds.append({"q": q, "cat": cat})
+    # 去重、截断
+    uniq, seen_q = [], set()
+    for s in seeds:
+        k = norm(s["q"])
+        if k and k not in seen_q:
+            seen_q.add(k)
+            uniq.append(s)
+    seeds = uniq[: args.limit]
+    print("种子问题 %d 条 × 每题 %d 版，模型 %s" % (len(seeds), args.n, model))
+
+    out, kept, dropped = [], 0, {}
+    for i, s in enumerate(seeds, 1):
+        got = []
+        for _ in range(args.n):
+            try:
+                raw = _ask_cloud(base, key, model, s["q"]).strip()
+            except Exception as e:  # noqa: BLE001
+                dropped["net"] = dropped.get("net", 0) + 1
+                print("  ! 第 %d 条请求失败: %s" % (i, e))
+                continue
+            text = raw.strip().strip('"“”').strip()
+            text = strip_tail_sentence(text)
+            if not ai_ok(text, args.min_len, args.max_len):
+                dropped["filter"] = dropped.get("filter", 0) + 1
+                continue
+            if text in got:
+                dropped["same"] = dropped.get("same", 0) + 1
+                continue
+            got.append(text)
+        for text in got[: args.keep]:
+            out.append({"q": s["q"], "a": text, "cat": s["cat"], "src": "synth"})
+            kept += 1
+        if i % 25 == 0:
+            print("  进度 %d/%d，已留 %d 条" % (i, len(seeds), kept))
+    write_jsonl(args.out, out)
+    print("synth: 留 %d 条，丢 %s" % (kept, dropped))
+
+
 def cmd_harvest(args):
     if not os.path.exists(args.db):
         raise SystemExit("找不到库: " + args.db)
@@ -376,6 +471,17 @@ def cmd_status(args):
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sy = sub.add_parser("synth")
+    sy.add_argument("--home", required=True)
+    sy.add_argument("--seeds", nargs="+", required=True)
+    sy.add_argument("--out", required=True)
+    sy.add_argument("--n", type=int, default=2, help="每题让云端写几版")
+    sy.add_argument("--keep", type=int, default=1, help="每题最多留几版")
+    sy.add_argument("--limit", type=int, default=300)
+    sy.add_argument("--min-len", type=int, default=8)
+    sy.add_argument("--max-len", type=int, default=80)
+    sy.set_defaults(func=cmd_synth)
 
     h = sub.add_parser("harvest")
     h.add_argument("--db", required=True)
