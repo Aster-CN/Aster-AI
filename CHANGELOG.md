@@ -14,6 +14,12 @@
 
 ### 新增
 
+- **Aster 3.5B · powered by Aster NEXT-beta（换血版，预览）**：把现役 Aster:3B 的 36 层复制加深到 41 层（≈3.47B），经 grow35 / blood1 两轮继续训练后，60 题与 20 题冻结对照集的问句尾同时归零（v1 为 15 与 9/20）。模型卡见 [docs/models/Aster-3.5B-blood1.md](docs/models/Aster-3.5B-blood1.md)，独立引擎目录 `_next_engine`，不动运行区、可一键回退。
+- **模型身份牌可配置**：新增 `NEXT_BRAIN`（Aster 3.5B / Aster NEXT-beta / 0.1.0-next）与 `brain_label(model, override)`；`soul["brain_label"]` 优先，状态栏、设置页与日志跟着变，缺省仍是现役 `Aster 3B v1.0.0 · powered by Qwen2.5-3B-Instruct`。
+- **自我模型与用户身份改为确定性作答**：`你是什么模型` → 「本地 Aster:3.5B（Aster NEXT-beta 换血版），底座是 Qwen2.5-3B，训成我的样子。」；`你知道我是谁吗` → 「你是星，Aster 的创造者。我是 Aster。」——此前模型会答成「我不属于任何现成的模型」「是 Aster（星 AI）」。
+
+### 新增
+
 - **混合模式「合作协议」**：本地 3B 先写一版草稿并给出自评（篇幅、哪里拿不准），云端只做「成稿」——顺措辞、补半句衔接；协议禁止云端新增草稿里没有的事实（人名、时间、数字、事件），禁止把「记不清」改写成「记得」，禁止替星补经历或下性格判断。成稿越界就退回草稿。
 - 混合策略新增 hybrid_strategy=protocol，并成为默认（coop/draft/merge 保留为可选项）。
 - 寒暄与情绪类草稿直接采用，不再送云端成稿（避免「晚安，星。好梦。」被改淡）。

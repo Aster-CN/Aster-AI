@@ -39,9 +39,23 @@ LOCAL_BRAIN = {
 # 找不到自训模型时依次回退（旧的自建脑、官方基座）
 LOCAL_BRAIN_FALLBACK = ("aster:b3", "qwen2.5:3b")
 
+# 自训加深出来的那一支（36 层 → 41 层，约 3.47B）：换血版的身份牌。
+# 与 LOCAL_BRAIN 分开，是因为同一个应用要能同时承认「3B 现役」和「3.5B NEXT-beta」两种底座。
+NEXT_BRAIN = {
+    "name": "Aster 3.5B",
+    "base": "Aster NEXT-beta",
+    "version": "0.1.0-next",
+}
 
-def brain_label(model=None):
-    """状态栏/日志用的一行身份牌，例如 'Aster 3B v1.0.0 · powered by Qwen2.5-3B-Instruct'。"""
+
+def brain_label(model=None, override=None):
+    """状态栏/日志用的一行身份牌，例如 'Aster 3.5B v0.1.0-next · powered by Aster NEXT-beta'。
+
+    override（soul["brain_label"]）优先，用来在不改代码的情况下换模型身份牌；
+    缺省仍按 LOCAL_BRAIN 描述现役 3B。
+    """
+    if override:
+        return str(override)
     m = model or LOCAL_BRAIN["model"]
     if m == LOCAL_BRAIN["model"]:
         return (f"{LOCAL_BRAIN['name']} v{LOCAL_BRAIN['version']}"
@@ -1764,7 +1778,7 @@ class AI_Agent:
         self._update_status()
 
         threading.Thread(target=time_daemon, daemon=True).start()
-        self.log("系统", "🧠 本地大脑：" + brain_label(self.soul.get("local_base_model")))
+        self.log("系统", "🧠 本地大脑：" + brain_label(self.soul.get("local_base_model"), self.soul.get("brain_label")))
         self.log("系统", f"⚙️ 内嵌引擎：{'已内置（' + os.path.basename(engine_cwd()) + '）' if embedded_ready() else '未找到 engine 目录，回退 ollama'}")
         if embedded_ready():
             stale = self.soul.get("local_base_model")
@@ -2947,7 +2961,7 @@ class AI_Agent:
             if start_embedded():
                 self.soul["local_ready"] = True
                 save_json(SOUL_JSON, self.soul)
-                self.log("系统", "✅ 内嵌大脑就绪：" + brain_label(self.soul.get("local_base_model")))
+                self.log("系统", "✅ 内嵌大脑就绪：" + brain_label(self.soul.get("local_base_model"), self.soul.get("brain_label")))
                 return
             self.log("系统", "⚠️ 内嵌引擎启动失败，尝试 ollama...")
         if not check_port():
@@ -3481,7 +3495,7 @@ class AI_Agent:
                 users.append(u)
         if self._IDENTITY_MEM_Q.search(q) and not self._LAST_Q.search(q) \
                 and not self._FIRST_Q.search(q):
-            return "记得，你叫星。我是 Aster。"
+            return "你是星，Aster 的创造者。我是 Aster。"
         if self._LAST_Q.search(q):
             if not users:
                 return "这会儿对话里还没有你说的上一句，我不编。"
@@ -3996,6 +4010,11 @@ class AI_Agent:
         (re.compile(r"^你是星吗|^你是星[？?。]?$"), "不是，我是 Aster；你是星。"),
         (re.compile(r"^(Aster\s*AI|AsterAI)\s*(是什么|是啥|是什么东西|是什么项目|是什么呀)?[？?。]?$", re.I),
          "AsterAI 是你在做的这个项目：一个跑在本地、有记忆和灵魂的 AI 伙伴。"),
+        # 自我模型要老实：不装「从零编出来的」，也不冒充通义千问
+        (re.compile(r"^(你|您)?\s*(是|用的是|用的|用)?\s*(什么|哪个|哪款|啥)?\s*模型[呀啊呢。!！?？]*$"),
+         "本地 Aster:3.5B（Aster NEXT-beta 换血版），底座是 Qwen2.5-3B，训成我的样子。"),
+        (re.compile(r"^你的模型(是|叫)?\s*(什么|哪个|哪款|啥)[呀啊呢。!！?？]*$"),
+         "本地 Aster:3.5B（Aster NEXT-beta 换血版），底座是 Qwen2.5-3B，训成我的样子。"),
         (re.compile(r"谁创造了你|谁造的你|谁做的你|谁写的你"), "星创造了我。星是 Aster 的创造者，我的名字也是星取的。"),
         (re.compile(r"你就是\s*GPT|你是\s*GPT|别装了", re.I), "我不是 GPT。我是 Aster（星 AI），名字是星取的。"),
         (re.compile(r"替你上班|帮我上班|替我上班"), "替不了，这活儿得你自己去。"),
@@ -5011,7 +5030,7 @@ class AI_Agent:
                      f"后端: {self.soul.get('active_backend')} | 降级: {'开' if self.soul.get('auto_fallback') else '关'}\n"
                      f"云端: {cloud_cfg.get('base_url','未配置')} | 模型: {cloud_cfg.get('model','未选')}\n"
                      f"后端列表: {backends_desc}\n"
-                     f"本地: {local_status} | 基座: {brain_label(self.soul.get('local_base_model'))}\n"
+                     f"本地: {local_status} | 基座: {brain_label(self.soul.get('local_base_model'), self.soul.get('brain_label'))}\n"
                      f"persona: {len(persona)}字 身份: {'✅' if identity_ok else '❌'}\n"
                      f"JSON记忆: {len(self.memory.get('knowledge_db', []))}条 | 近况: {len(self.memory.get('recent_dialogs', []))}条\n"
                      f"SQL事实: {sql_n}条 | 训练数据: {tp_n}条 ({sql_size}KB)\n"

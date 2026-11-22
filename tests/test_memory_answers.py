@@ -29,7 +29,7 @@ class Bot(core.AI_Agent):
 class MemoryAnswerTest(unittest.TestCase):
     def test_identity_question(self):
         b = Bot(dialogs(("我回来了", "回来啦，星。")))
-        self.assertEqual(b._memory_answer("你记得我的名字吗"), "记得，你叫星。我是 Aster。")
+        self.assertEqual(b._memory_answer("你记得我的名字吗"), "你是星，Aster 的创造者。我是 Aster。")
 
     def test_last_said_quotes_real_line(self):
         b = Bot(dialogs(("今天有点累", "累了就歇会儿。"), ("晚上吃什么", "想吃什么？")))
@@ -107,6 +107,20 @@ class SmalltalkTest(unittest.TestCase):
         self.assertEqual(b._quick_answer("最近怎么样"), "还行，安安静静的。")
         self.assertEqual(b._quick_answer("我先走了"), "好，路上小心。我在这儿等你。")
 
+    def test_self_model_is_honest(self):
+        """换血版：不许装「从零编的」，也不冒充通义千问。"""
+        b = Bot()
+        for q in ("你是什么模型", "你用的是哪个模型", "你的模型是什么"):
+            out = b._quick_answer(q)
+            self.assertIn("Aster:3.5B", out, q)
+            self.assertIn("NEXT-beta", out, q)
+            self.assertIn("Qwen2.5-3B", out, q)
+
+    def test_who_is_user(self):
+        """「你知道我是谁吗」问的是用户身份，别答成自己。"""
+        b = Bot()
+        self.assertEqual(b._memory_answer("你知道我是谁吗"), "你是星，Aster 的创造者。我是 Aster。")
+
 
 class EmotionTest(unittest.TestCase):
     def test_mapping(self):
@@ -173,8 +187,11 @@ class IdentityAskTest(unittest.TestCase):
         self.assertEqual(b._quick_answer("你叫什么名字"), "我是 Aster（星 AI）。")
         self.assertEqual(b._quick_answer("你到底是谁？"), "我是 Aster（星 AI）。")
 
-    def test_model_question_not_hijacked(self):
-        self.assertEqual(Bot()._quick_answer("你是什么模型"), "")
+    def test_model_question_is_answered_honestly(self):
+        """「你是什么模型」不再交给 3B 编，也不走「你是谁」的口径。"""
+        out = Bot()._quick_answer("你是什么模型")
+        self.assertIn("Aster:3.5B", out)
+        self.assertNotEqual(out, "我是 Aster（星 AI）。")
 
     def test_feel_question_is_pleasantry(self):
         self.assertEqual(Bot()._quick_answer("感觉怎么样"), "挺好的，安安静静的。")
