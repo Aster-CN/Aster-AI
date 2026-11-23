@@ -278,5 +278,47 @@ class RetryPolicyTest(unittest.TestCase):
         self.assertFalse(f("今天的新闻", "今天有几条：……（来源：https://a.b/c）", "hybrid·资料直答"))
 
 
+class EmptyAnswerTest(unittest.TestCase):
+    """空回复不能进界面：云端 resp_len=0 时曾出现空气泡（「换个方式121-MB」那轮）。"""
+
+    def test_empty_backend_answer_is_replaced(self):
+        class P(Proc):
+            def _do_chat(self, prompt, system=None):
+                return ("", "hybrid·资料直答")
+
+            def _local_guard(self, prompt, system, ans, question=""):
+                return ""
+
+        a = P()
+        with mock.patch.object(core, "file_log", lambda *a, **k: None):
+            a.process("换个方式121-MB")
+        ai = [m for tag, m in a.logs if tag.startswith("AI")]
+        self.assertTrue(ai, "应当有一条 AI 回复")
+        self.assertTrue(ai[-1].strip(), "回复不能是空串")
+
+    def test_empty_local_fallback_uses_honest_line(self):
+        class P(Proc):
+            def _do_chat(self, prompt, system=None):
+                return ("", "hybrid·成稿")
+
+            def _local_guard(self, prompt, system, ans, question=""):
+                return ""
+
+        a = P()
+        with mock.patch.object(core, "file_log", lambda *a, **k: None):
+            a.process("换个方式121-MB")
+        ai = [m for tag, m in a.logs if tag.startswith("AI")][-1]
+        self.assertIn("没接上话", ai)
+
+    def test_cloud_answer_raises_on_empty(self):
+        class C(core.AI_Agent):
+            def chat_req(self, *a, **k):
+                return ""
+
+        bot = object.__new__(C)
+        with mock.patch.object(core, "file_log", lambda *a, **k: None):
+            self.assertRaises(RuntimeError, bot._cloud_answer, "用户:在吗", None)
+
+
 if __name__ == "__main__":
     unittest.main()

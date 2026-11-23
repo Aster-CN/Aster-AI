@@ -2510,6 +2510,10 @@ class AI_Agent:
         """云端作答统一收口：去空行、去结尾多余的反问；带资料时数字不接地就重答一次。"""
         out = self._strip_tail_question(self.chat_req("cloud", prompt, system))
         out = self._tidy_reply(out)
+        if not out.strip():
+            # 云端偶尔返回空（resp_len=0）。空串不是答案：抛出去让调用方回落到本地，
+            # 否则界面上会出现一个空气泡，历史里也会记一条空的。
+            raise RuntimeError("云端返回空回复")
         mat = self._material_line(prompt)
         miss = self._ungrounded(out, mat)
         if not miss:
@@ -2820,7 +2824,10 @@ class AI_Agent:
                     file_log("混合", f"资料精修失败，改由云端直答: {e}")
             try:
                 file_log("混合", "带外部资料，改由云端直接作答")
-                return self._cloud_answer(prompt, system), "hybrid·资料直答"
+                out = self._cloud_answer(prompt, system)
+                if (out or "").strip():
+                    return out, "hybrid·资料直答"
+                file_log("混合", "云端直答为空，回落本地")
             except Exception as e:
                 file_log("混合", f"云端直答失败，回落本地: {e}")
         strat = self._hybrid_strategy()
@@ -4192,17 +4199,26 @@ class AI_Agent:
                                "这些资料就是刚刚检索到的实时结果，直接引用作答，"
                                "不要回答「我没有实时信息」「无法核实」这类话。")
             ans, used = self._do_chat(final_prompt, sys_prompt)
+            # 后端偶尔吐空（云端 resp_len=0、本地被守卫清成空）：界面不能留一个空气泡，
+            # 先让本地补一句，再不行给一句实话。
+            if used != "none" and not (ans or "").strip():
+                file_log("回复", "后端返回空，改用本地兜一句")
+                try:
+                    ans = self._local_guard(final_prompt, sys_prompt, "", text) or ""
+                except Exception as e:
+                    file_log("回复", f"本地兜底也失败: {e}")
+                    ans = ""
+                if not (ans or "").strip():
+                    ans = "我这边这一下没接上话，你再说一遍？"
+                used = "hybrid·本地兜底"
             if used == "none":
                 self.log("系统", ans)
             else:
                 self.log(f"AI ({used})", ans)
                 self._push_history(text, ans)
                 self._run_mod_after(text, ans, used)
-                if "云端" not in used and used != "cloud":
-                    # 本地作答：照样存训练对，但不去打扰云端做事实提炼
-                    self._save_training_pair(text, ans, used)
-                else:
-                    self._save_training_pair(text, ans, used)
+                self._save_training_pair(text, ans, used)
+                if used == "cloud" or "云端" in used:
                     self.cloud_learn_async(text, ans)
             self.finish_process(); gc.collect()
         except Exception as e:
