@@ -120,6 +120,57 @@ class BindBrainTest(unittest.TestCase):
         self.assertEqual(soul["brain"]["size"], 123)
 
 
+class CloudFallbackTest(unittest.TestCase):
+    """本地缺脑时，有云端 key 就降级运行，没 key 才拒绝启动。"""
+
+    def _soul(self, root, with_key=True):
+        c = {"base_url": "https://api.example.com/v1", "model": "x", "api_key": "sk-test" if with_key else ""}
+        path = os.path.join(root, "soul.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"backends": {"cloud": c}}, f, ensure_ascii=False)
+        return path
+
+    def test_cloud_configured_needs_all_three(self):
+        with _Tmp() as root:
+            self.assertTrue(core.cloud_configured({"backends": {"cloud": {
+                "base_url": "u", "model": "m", "api_key": "k"}}}))
+            self.assertFalse(core.cloud_configured({"backends": {"cloud": {
+                "base_url": "u", "model": "m", "api_key": ""}}}))
+            self.assertFalse(core.cloud_configured({}))
+            self.assertFalse(core.cloud_configured(None))  # 读不到 SOUL_JSON 时也算不可用
+
+    def test_missing_brain_with_cloud_key_degrades_instead_of_exiting(self):
+        with _Tmp() as root:
+            soul = self._soul(root, with_key=True)
+            with mock.patch.object(core, "ENGINE_DIR", root), \
+                    mock.patch.object(core, "SOUL_JSON", soul), \
+                    mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ASTER_ALLOW_NO_BRAIN", None)
+                st = core.require_brain(strict=True)   # 不抛
+            self.assertFalse(st["ok"])
+            self.assertEqual(st["mode"], "cloud")
+            self.assertIn("降级", st["message"])
+
+    def test_missing_brain_without_cloud_key_still_exits(self):
+        with _Tmp() as root:
+            soul = self._soul(root, with_key=False)
+            with mock.patch.object(core, "ENGINE_DIR", root), \
+                    mock.patch.object(core, "SOUL_JSON", soul), \
+                    mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ASTER_ALLOW_NO_BRAIN", None)
+                with self.assertRaises(SystemExit) as cm:
+                    core.require_brain(strict=True)
+            self.assertEqual(cm.exception.code, 2)
+
+    def test_mode_is_local_when_brain_present(self):
+        with _Tmp() as root:
+            _make_engine(root)
+            with mock.patch.object(core, "ENGINE_DIR", root), \
+                    mock.patch.object(core, "BRAIN_MIN_BYTES", 1):
+                st = core.require_brain()
+            self.assertEqual(st["mode"], "local")
+
+
 class RequireBrainTest(unittest.TestCase):
     def test_ok_passes_through(self):
         with _Tmp() as root:
@@ -132,7 +183,11 @@ class RequireBrainTest(unittest.TestCase):
 
     def test_missing_brain_exits_in_strict_mode(self):
         with _Tmp() as root:
+            soul = os.path.join(root, "soul.json")
+            with open(soul, "w", encoding="utf-8") as f:
+                json.dump({"backends": {"cloud": {"base_url": "", "model": "", "api_key": ""}}}, f)
             with mock.patch.object(core, "ENGINE_DIR", root), \
+                    mock.patch.object(core, "SOUL_JSON", soul), \
                     mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("ASTER_ALLOW_NO_BRAIN", None)
                 with self.assertRaises(SystemExit) as cm:

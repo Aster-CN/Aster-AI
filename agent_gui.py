@@ -178,20 +178,52 @@ def bind_brain(soul, st=None):
     return notes
 
 
-def require_brain(strict=False):
-    r"""121-BM 的硬约束：骨架没有大脑就不许跑。
+def cloud_configured(soul=None):
+    r"""云端后端是否可用：base_url + model + api_key 三项齐全才算。
 
-    ASTER_ALLOW_NO_BRAIN=1 只给界面调试与单元测试留后门，正常运行不该设。
-    strict=True 直接抛 SystemExit(2)，供 main() 用；否则返回带 message 的字典。
+    121-BM 的底线是「本地优先」，但不是「没有本地就死」——用户有云端 API 时
+    允许降级运行，只是必须说清楚「这不是完整的 121-BM」。
+    """
+    if not isinstance(soul, dict):
+        try:
+            with open(SOUL_JSON, encoding="utf-8") as f:
+                soul = json.load(f)
+        except Exception:
+            return False
+    c = ((soul.get("backends") or {}).get("cloud") or {})
+    return bool((c.get("base_url") or "").strip()
+                and (c.get("model") or "").strip()
+                and (c.get("api_key") or "").strip())
+
+
+def require_brain(strict=False):
+    r"""121-BM 的强约束：骨架没有本地大脑时，**只有在用户配好云端 API 时才允许降级**。
+
+    - 有本地大脑：mode=local（完整的 121-BM）。
+    - 没本地大脑但有云端 key：mode=cloud，允许启动，界面与日志都标注「非完整 121-BM」。
+    - 两者都没有：mode=none，strict=True 抛 SystemExit(2)，否则返回带 message 的状态。
+    - ASTER_ALLOW_NO_BRAIN=1 只给界面调试与单元测试留后门，mode=debug。
     """
     st = brain_status()
     st["waived"] = False
+    st["cloud"] = cloud_configured()
     if st["ok"]:
+        st["mode"] = "local"
         return st
     if os.environ.get("ASTER_ALLOW_NO_BRAIN") == "1":
         st["waived"] = True
+        st["mode"] = "debug"
         return st
-    msg = "121-BM 缺少本地大脑，无法启动：\n- " + "\n- ".join(st["problems"])
+    detail = "\n- ".join(st["problems"])
+    if st["cloud"]:
+        st["mode"] = "cloud"
+        st["message"] = ("本地大脑不可用，已降级到云端后端（这不是完整的 121-BM）：\n- " + detail)
+        return st
+    st["mode"] = "none"
+    msg = ("121-BM 缺少本地大脑，也没有可用的云端 API，无法启动：\n- " + detail
+           + "\n\n两条路任选其一：\n"
+             "1) 把 engine\\（llama-server + models\\*.gguf）放回来，恢复本地大脑；\n"
+             "2) 在设置里填云端 base_url / model / api_key，以云端模式启动。")
     if strict:
         print(msg, file=sys.stderr)
         raise SystemExit(2)
@@ -1894,6 +1926,14 @@ class AI_Agent:
             self._warmup_embedded()
         elif st.get("waived"):
             self.log("系统", "⚠️ 已按 ASTER_ALLOW_NO_BRAIN=1 跳过大脑检查：本次只是界面/测试，121-BM 不完整。")
+        elif st.get("mode") == "cloud":
+            self.local_ready = False
+            self.soul["local_ready"] = False
+            if self.soul.get("active_backend") in ("local", "hybrid"):
+                self.soul["active_backend"] = "cloud"
+            self.log("系统", "⚠️ " + (st.get("message") or "").replace("\n", " "))
+            self.log("系统", "⚠️ 121-BM 不完整：本次以云端后端运行，灵魂与记忆照常读写；装回本地大脑后会自动切回。")
+            save_json(SOUL_JSON, self.soul)
         else:
             self.log("系统", "❌ " + (st.get("message") or "121-BM 不完整"))
         self.log("系统", f"🌟 Aster AI v{APP_VERSION} 已启动（后端: {self.soul.get('active_backend')}，本地: {'✅' if self.soul.get('local_ready') else '⏳'}）。")
@@ -5249,7 +5289,10 @@ class AI_Agent:
             st = brain_status()
             fp = self.soul.get("brain") or {}
             size_mb = int((fp.get("size") or 0) / 1048576)
+            mode = ("local" if st["ok"] else
+                    ("cloud" if cloud_configured(self.soul) else "none"))
             self.log("系统", "🧠 121-BM：B=" + ("正常" if st["ok"] else "缺失")
+                     + "｜模式 " + {"local": "本地（完整）", "cloud": "云端降级", "none": "无可用后端"}[mode]
                      + "｜模型 " + (fp.get("model") or "—") + "（" + str(size_mb) + " MB）"
                      + "｜引擎 " + (os.path.basename(st.get("server") or "—"))
                      + "｜目录 " + str(st["engine_dir"]))
@@ -5269,11 +5312,10 @@ class AI_Agent:
 if __name__ == "__main__":
     _enable_dpi()
     _st = require_brain(strict=False)
-    if not _st["ok"] and not _st.get("waived"):
+    if not _st["ok"] and not _st.get("waived") and _st.get("mode") != "cloud":
         try:
             _r = tk.Tk(); _r.withdraw()
             messagebox.showerror("AsterAI 无法启动", _st.get("message", "121-BM 不完整")
-                                 + "\n\n121-BM 的 121 骨架与本地大脑是缺一不可的。"
                                  + "\n只想打开界面调试：设 ASTER_ALLOW_NO_BRAIN=1。")
             _r.destroy()
         except Exception:
