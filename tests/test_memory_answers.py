@@ -81,6 +81,17 @@ class SelfAnswerTest(unittest.TestCase):
         mem = "Aster 的 121 架构：1 个 Python 主体、1 份灵魂 json、1 份本地记忆 json、1 份 SQL 记忆库。"
         self.assertEqual(core.AI_Agent._self_answer(mem, "什么是混合模式"), "")
 
+    def test_121bm_matches_both_spellings(self):
+        mem = "Aster 的 121-BM（121-MB）架构：B 是内嵌本地大脑，M 是 mod 层。"
+        want = "121-BM（121-MB）架构：B 是内嵌本地大脑，M 是 mod 层。"
+        self.assertEqual(core.AI_Agent._self_answer(mem, "121-MB 是什么"), want)
+        self.assertEqual(core.AI_Agent._self_answer(mem, "121-BM 是什么"), want)
+
+    def test_ascii_token_match_is_case_insensitive(self):
+        mem = "Aster 的 121-BM 架构：B 是内嵌本地大脑，M 是 mod 层。"
+        self.assertEqual(core.AI_Agent._self_answer(mem, "121-bm 呢"),
+                         "121-BM 架构：B 是内嵌本地大脑，M 是 mod 层。")
+
 
 class SmalltalkTest(unittest.TestCase):
     """3B 在这些「关于自己能不能」的问题上答不准，交给代码答。"""

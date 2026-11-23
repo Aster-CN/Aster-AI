@@ -3558,8 +3558,10 @@ class AI_Agent:
             said = re.sub(r"^Aster\s*的\s*", "", c).strip("。 ")
             if len(said) < 6:
                 continue
-            # 问的是「混合模式」，就别把「121 架构」那条念出来
-            if q and not any(t in said for t in cls._self_tokens(q)):
+            # 问的是「混合模式」，就别把「121 架构」那条念出来。
+            # 英文按小写比：问题里是「MB」，记忆里写的是「BM/MB」，大小写不能算不同。
+            low = said.lower()
+            if q and not any(t in low for t in cls._self_tokens(q)):
                 continue
             return said + "。"
         return ""
