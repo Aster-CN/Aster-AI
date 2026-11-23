@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import scrolledtext, messagebox, simpledialog, ttk
 import requests, re, os, sys, threading, subprocess, base64, time, ntplib, json, ctypes, string, concurrent.futures
-import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback, queue
+import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback, queue, hashlib
 import numpy as np, gc
 
 # ================= 配置区 =================
@@ -121,6 +121,82 @@ def engine_cwd():
         if os.path.isdir(p) and os.path.exists(os.path.join(p, "ggml-cuda.dll")):
             return p
     return ENGINE_DIR
+
+
+# ================= 121-BM：B（本地大脑）与骨架的强绑定 =================
+# 121 骨架 = 1 个 Python 主体 + 2 份 JSON（灵魂、本地记忆）+ 1 个 SQL 记忆库；
+# B = 内嵌本地大脑（llama-server + gguf）。这两者是「缺一不可」的嵌入关系：
+# 没有大脑，骨架就只是一个空壳；所以启动时必须验，验不过直接拒绝进主界面，
+# 而不是像以前那样默默回落到云端 —— 那会让 AsterAI 变成另一个云端套壳。
+BRAIN_MIN_BYTES = 512 * 1024 * 1024   # 小于 512 MB 的 gguf 不可能是这颗 3B，直接判残缺
+
+
+def brain_status():
+    r"""检查「骨架 + 大脑」是否嵌合完整，返回可打印、可判断的状态字典。"""
+    srv = embedded_server_path()
+    mod = embedded_model_path()
+    problems = []
+    if not srv:
+        problems.append("缺少引擎程序 llama-server（目录 " + str(ENGINE_DIR) + "）")
+    if not mod:
+        problems.append("缺少本地大脑模型 .gguf（目录 " + os.path.join(ENGINE_DIR, "models") + "）")
+    elif os.path.getsize(mod) < BRAIN_MIN_BYTES:
+        problems.append("大脑模型文件过小（" + str(os.path.getsize(mod)) + " 字节），像是残缺的")
+    return {"ok": not problems, "engine_dir": ENGINE_DIR, "server": srv, "model": mod, "problems": problems}
+
+
+def brain_fingerprint(model_path=None, deep=True):
+    r"""大脑指纹：换模型时凭它判断「是不是换了脑子」。deep=False 只读大小，启动时用。"""
+    p = model_path or embedded_model_path()
+    if not p or not os.path.exists(p):
+        return {}
+    fp = {"model": os.path.basename(p), "size": os.path.getsize(p)}
+    if deep:
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        fp["sha256_16"] = h.hexdigest()[:16]
+    return fp
+
+
+def bind_brain(soul, st=None):
+    r"""把大脑指纹写进灵魂：骨架据此知道「脑子换了，但灵魂和记忆没丢」。返回要记的日志行。"""
+    st = st or brain_status()
+    if not st.get("ok"):
+        return []
+    fp = brain_fingerprint(st.get("model"), deep=False)
+    old = dict(soul.get("brain") or {})
+    soul["brain"] = dict(fp, engine_dir=st.get("engine_dir"),
+                         server=os.path.basename(st.get("server") or ""))
+    notes = []
+    if old.get("size") and fp.get("size") and old["size"] != fp["size"]:
+        notes.append("🧠 换了大脑：%d MB → %d MB（灵魂与记忆沿用）"
+                     % (old["size"] // 1048576, fp["size"] // 1048576))
+    elif not old.get("size"):
+        notes.append("🧠 大脑已绑定：" + (fp.get("model") or "?"))
+    return notes
+
+
+def require_brain(strict=False):
+    r"""121-BM 的硬约束：骨架没有大脑就不许跑。
+
+    ASTER_ALLOW_NO_BRAIN=1 只给界面调试与单元测试留后门，正常运行不该设。
+    strict=True 直接抛 SystemExit(2)，供 main() 用；否则返回带 message 的字典。
+    """
+    st = brain_status()
+    st["waived"] = False
+    if st["ok"]:
+        return st
+    if os.environ.get("ASTER_ALLOW_NO_BRAIN") == "1":
+        st["waived"] = True
+        return st
+    msg = "121-BM 缺少本地大脑，无法启动：\n- " + "\n- ".join(st["problems"])
+    if strict:
+        print(msg, file=sys.stderr)
+        raise SystemExit(2)
+    st["message"] = msg
+    return st
 
 
 EMBED_CTX = 8192          # 实测：中文 1 字≈1 token，8192 能容 8154 字；4096 只能 4041 字
@@ -1222,6 +1298,26 @@ class ModManager:
     def is_enabled(self, mid):
         return mid in self.enabled_ids()
 
+    def prune_missing(self):
+        """把「启用但目录已经不在」的 mod 剔除，免得 M 层写着启用、实际却不存在。
+
+        返回被剔除的 id 列表。正常启动时由 bootstrap() 调用一次。
+        """
+        cfg = self._mods_cfg()
+        kept, gone = [], []
+        for mid in cfg["enabled"]:
+            if not isinstance(mid, str):
+                continue
+            if (os.path.isdir(os.path.join(self.dir, mid))
+                    or os.path.isfile(os.path.join(self.dir, mid + ".py"))):
+                kept.append(mid)      # 目录式 MOD 与旧接口单文件插件都算「在」
+            else:
+                gone.append(mid)
+        if gone:
+            cfg["enabled"] = kept
+            self._log("MOD", f"🧹 已移除不存在的 mod：{', '.join(gone)}")
+        return gone
+
     def distill_enabled(self, mid):
         """manifest 写 distill:false 的材料交给模型前不再蒸馏（自检类指令）。"""
         rec = self.records.get(mid)
@@ -1560,6 +1656,7 @@ class ModManager:
                 json.dump(merged, f, ensure_ascii=False, indent=2)
         except Exception as e:
             self._log("MOD", f"⚠️ 无法写入 .legacy_seen.json：{e}")
+        self.prune_missing()
         save_json(self.soul_path, self.soul)
         return new
 
@@ -1780,18 +1877,25 @@ class AI_Agent:
         threading.Thread(target=time_daemon, daemon=True).start()
         self.log("系统", "🧠 本地大脑：" + brain_label(self.soul.get("local_base_model"), self.soul.get("brain_label")))
         self.log("系统", f"⚙️ 内嵌引擎：{'已内置（' + os.path.basename(engine_cwd()) + '）' if embedded_ready() else '未找到 engine 目录，回退 ollama'}")
-        if embedded_ready():
+        st = require_brain(strict=False)
+        self.brain_status = st
+        if st["ok"]:
             stale = self.soul.get("local_base_model")
             if stale and not is_brain_model(stale):
                 # 旧灵魂里存的是 qwen2.5:0.5b 之类，内嵌后统一迁到自训大脑
                 self.soul["local_base_model"] = LOCAL_BRAIN["model"]
-                save_json(SOUL_JSON, self.soul)
                 self.log("系统", f"🔧 基座迁移：{stale} → {LOCAL_BRAIN['model']}")
+            for _note in bind_brain(self.soul, st):
+                self.log("系统", _note)
             if not self.soul.get("local_ready"):
                 self.soul["local_ready"] = True
-                save_json(SOUL_JSON, self.soul)
                 self.log("系统", "✅ 内嵌大脑可用，本地模式已就绪")
+            save_json(SOUL_JSON, self.soul)
             self._warmup_embedded()
+        elif st.get("waived"):
+            self.log("系统", "⚠️ 已按 ASTER_ALLOW_NO_BRAIN=1 跳过大脑检查：本次只是界面/测试，121-BM 不完整。")
+        else:
+            self.log("系统", "❌ " + (st.get("message") or "121-BM 不完整"))
         self.log("系统", f"🌟 Aster AI v{APP_VERSION} 已启动（后端: {self.soul.get('active_backend')}，本地: {'✅' if self.soul.get('local_ready') else '⏳'}）。")
         if migrated: self.log("系统", "🔧 已迁移/升级 JSON。")
         if cleaned: self.log("系统", "🧽 已净化脏数据。")
@@ -5141,6 +5245,14 @@ class AI_Agent:
             self.log("系统", f"🗄️ SQL（最近30条）：\n{s}")
         elif main == "/帮助":
             self.open_cmd_panel()
+        elif main == "/大脑":
+            st = brain_status()
+            fp = self.soul.get("brain") or {}
+            size_mb = int((fp.get("size") or 0) / 1048576)
+            self.log("系统", "🧠 121-BM：B=" + ("正常" if st["ok"] else "缺失")
+                     + "｜模型 " + (fp.get("model") or "—") + "（" + str(size_mb) + " MB）"
+                     + "｜引擎 " + (os.path.basename(st.get("server") or "—"))
+                     + "｜目录 " + str(st["engine_dir"]))
         elif main == "/mods":
             self.open_mod_panel()
         elif main in self.soul.get("custom_commands", {}):
@@ -5156,4 +5268,15 @@ class AI_Agent:
 
 if __name__ == "__main__":
     _enable_dpi()
+    _st = require_brain(strict=False)
+    if not _st["ok"] and not _st.get("waived"):
+        try:
+            _r = tk.Tk(); _r.withdraw()
+            messagebox.showerror("AsterAI 无法启动", _st.get("message", "121-BM 不完整")
+                                 + "\n\n121-BM 的 121 骨架与本地大脑是缺一不可的。"
+                                 + "\n只想打开界面调试：设 ASTER_ALLOW_NO_BRAIN=1。")
+            _r.destroy()
+        except Exception:
+            pass
+        raise SystemExit(2)
     root = tk.Tk(); app = AI_Agent(root); root.mainloop()
