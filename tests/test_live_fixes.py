@@ -320,5 +320,48 @@ class EmptyAnswerTest(unittest.TestCase):
             self.assertRaises(RuntimeError, bot._cloud_answer, "用户:在吗", None)
 
 
+class FinalizeReplyTest(unittest.TestCase):
+    """所有出口统一收尾：说话人标签、空行、半截链接都不该出现在界面上。"""
+
+    def test_speaker_label_removed(self):
+        self.assertEqual(core.AI_Agent._finalize_reply("星：说点啥，能帮着分担。"),
+                         "说点啥，能帮着分担。")
+
+    def test_blank_lines_collapsed(self):
+        self.assertEqual(core.AI_Agent._finalize_reply("a\n\n\nb"), "a\nb")
+
+    def test_truncated_link_dropped(self):
+        self.assertEqual(core.AI_Agent._finalize_reply("要点：见 来源：a、b、htt"),
+                         "要点：见 来源：a、b")
+
+    def test_idempotent(self):
+        once = core.AI_Agent._finalize_reply("Aster：晚上好\n\n\n我是 Aster。")
+        self.assertEqual(core.AI_Agent._finalize_reply(once), once)
+
+    def test_local_path_strips_label(self):
+        class P(Proc):
+            def __init__(self):
+                Proc.__init__(self)
+                self.soul["local_ready"] = True
+
+            def chat_req(self, name, prompt, system=None):
+                return "星：说点啥，能帮着分担。"
+
+            def _local_guard(self, prompt, system, ans, question=""):
+                return ans
+
+            def _local_prompt(self, prompt):
+                return prompt
+
+            def _local_system(self, system=None):
+                return "sys"
+
+        p = P()
+        with mock.patch.object(core, "file_log", lambda *a, **k: None):
+            ans, used = p._do_chat("用户:今天似乎有些乱", "sys")
+        self.assertEqual(used, "local")
+        self.assertFalse(ans.startswith("星："), "本地路径也要收掉说话人标签")
+
+
 if __name__ == "__main__":
     unittest.main()

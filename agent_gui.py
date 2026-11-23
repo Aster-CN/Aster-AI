@@ -2499,12 +2499,22 @@ class AI_Agent:
         t = re.sub(r"[ \t]+\n", "\n", t)
         t = re.sub(r"\n\s*\n+", "\n", t).strip()
         # 「…来源：a、b、htt」这种被 token 上限截断的尾巴，宁可去掉也别露个半截地址
-        if "http" in t:
+        if "htt" in t:
             parts = re.split(r"[、,，]", t)
             last = parts[-1].strip()
-            if last and re.fullmatch(r"ht|htt|http|https?://?\S{0,10}", last):
+            if last and re.fullmatch(r"h|ht|htt|http|https|https?:|https?://|https?://\S{0,8}", last):
                 t = "、".join(parts[:-1]).rstrip("、,， ")
         return t
+
+    @classmethod
+    def _finalize_reply(cls, text):
+        """所有回复出口的统一收尾（单一收口点）。
+
+        本地 3B 会把说话人标签一起吐出来（「星：说点啥」），云端偶尔带空行或
+        半截链接；以前只有部分分支记得调 `_tidy_reply`，漏掉的分支就把这些
+        脏东西直接放到界面上。这里统一过一遍，幂等，重复调无害。
+        """
+        return cls._tidy_reply(text or "")
 
     def _cloud_answer(self, prompt, system=None):
         """云端作答统一收口：去空行、去结尾多余的反问；带资料时数字不接地就重答一次。"""
@@ -3583,7 +3593,8 @@ class AI_Agent:
     def _do_chat(self, prompt, system=None):
         active = self.soul.get("active_backend", "cloud")
         if active == "hybrid":
-            return self._hybrid_chat(prompt, system)
+            ans, used = self._hybrid_chat(prompt, system)
+            return self._finalize_reply(ans), used
         if active == "local" and not self.soul.get("local_ready", False):
             active = "cloud"
         backends = list(self.soul.get("backends", {}).keys())
@@ -3598,10 +3609,10 @@ class AI_Agent:
                     # 纯本地也摘历史：小模型看到上一轮就会顺着复读，答案再被记进历史
                     ans = self.chat_req(name, self._local_prompt(prompt),
                                         self._local_system(system))
-                    ans = self._local_guard(prompt, system, ans, question)
-                    ans = self._with_source(ans, prompt)
+                    # `_local_guard` 里已经带 `_with_source`，别在外面再补一次
+                    ans = self._finalize_reply(self._local_guard(prompt, system, ans, question))
                 else:
-                    ans = self.chat_req(name, prompt, system)
+                    ans = self._finalize_reply(self.chat_req(name, prompt, system))
                 return ans, name
             except Exception as e:
                 last_err = e
@@ -4154,7 +4165,7 @@ class AI_Agent:
                 early = self.mods.try_early_reply(text)
             if early:
                 mid, reply = early
-                reply = self._polish_mod_reply(mid, text, reply)
+                reply = self._finalize_reply(self._polish_mod_reply(mid, text, reply))
                 self.log(f"AI (mod:{mid})", reply)
                 self._push_history(text, reply)
                 self.finish_process(); return
