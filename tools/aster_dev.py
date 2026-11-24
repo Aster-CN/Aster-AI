@@ -317,7 +317,7 @@ def main():
 
     cases = list(args.msg)
     if args.batch:
-        data = json.load(open(args.batch, encoding="utf-8"))
+        data = json.load(open(args.batch, encoding="utf-8-sig"))   # Windows 记事本/PowerShell 会带 BOM
         cases += data["cases"] if isinstance(data, dict) else data
     if not cases:
         ap.error("至少给一条 --msg 或 --batch")
