@@ -3719,6 +3719,9 @@ class AI_Agent:
     _MEMORY_Q = re.compile(r"(你记得|还记得|你记不记得|记不记得|记得我|我们之前聊过|我们第一次|第一次聊天"
                            r"|上次说|上次聊|刚才说|我刚说|上一条|我说了什么|你知道我是谁|我的名字)")
     _IDENTITY_MEM_Q = re.compile(r"(我是谁|我的名字|^你?还?记得我吗|^记得我吗|知道我?是谁)")
+    _ASK_USER_ID = re.compile(r"^(?:你(?:还)?知道)?我(?:到底)?(?:是|叫)(?:谁|什么(?:人|东西|名字)?)")
+    _ASK_CREATOR = re.compile(r"(谁创造了你|谁造的你|谁做的你|谁写的你|你被谁创造|你是谁的造物|谁把你造出来)")
+    _TOPIC_ASK = re.compile(r"^我(?:最近|现在|这两天)?(?:在|又)?(?:学|练|忙|做|喝|吃|喜欢|玩)")
     _LAST_Q = re.compile(r"(上次说|上次聊|刚才说|我刚说|上一条|我说了什么|说了什么)")
     _FIRST_Q = re.compile(r"(第一次|之前聊过|那次|昨天|以前|好久)")
 
@@ -3733,7 +3736,16 @@ class AI_Agent:
     def _memory_answer(self, text):
         """「你记得…」这类问题直接引用真实对话，宁可说记不清，也不许现编场景。"""
         q = (text or "").strip()
-        if not q or len(q) > 30 or not self._MEMORY_Q.search(q):
+        if not q or len(q) > 30:
+            return ""
+        # 直接问「我是谁 / 你被谁创造」：不需要「记得」也算，给标准口径
+        if self._ASK_USER_ID.search(q) and not self._LAST_Q.search(q):
+            return "你是星，Aster 的创造者。我是 Aster。"
+        if self._ASK_CREATOR.search(q):
+            return "星创造了我。星是 Aster 的创造者，我的名字也是星取的。"
+        wants_memory = bool(self._MEMORY_Q.search(q))
+        direct_topic = bool(self._TOPIC_ASK.search(q))     # 「我最近在学什么」这类问自己近况
+        if not wants_memory and not direct_topic:
             return ""
         users = []
         for d in self._recent_pairs(8):
@@ -3752,7 +3764,8 @@ class AI_Agent:
             if ask.search(q):
                 for line in reversed(users):
                     if said.search(line) and len(line) >= 4:
-                        return f"记得，你说过「{line[:40]}」。"
+                        head = "记得，你说过「" if wants_memory else "你说过「"
+                        return f"{head}{line[:40]}」。"
                 break
         if self._FIRST_Q.search(q):
             if not users:

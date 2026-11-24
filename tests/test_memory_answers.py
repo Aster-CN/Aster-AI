@@ -335,3 +335,29 @@ class AddressSuffixTest(unittest.TestCase):
 
     def test_recommend_with_particle(self):
         self.assertIn("没有实时的榜单", Bot()._quick_answer("有什么推荐的书呢"))
+
+class DirectIdentityTest(unittest.TestCase):
+    """「我是谁」「你被谁创造」「我最近在学什么」不需要「记得」二字也直答。"""
+
+    def test_user_identity_without_memory_keyword(self):
+        b = Bot(dialogs(("今天有点累", "累了就歇会儿。")))
+        for q in ("我是谁", "我叫什么名字", "我是谁呀"):
+            self.assertEqual(b._memory_answer(q), "你是星，Aster 的创造者。我是 Aster。")
+
+    def test_creator_is_answered_plainly(self):
+        b = Bot()
+        for q in ("你被谁创造", "谁创造了你", "谁做的你"):
+            self.assertIn("星创造了我", b._memory_answer(q))
+
+    def test_topic_question_quotes_recent_line(self):
+        b = Bot(dialogs(("我最近在学吉他", "学吉他挺好的。"), ("晚安", "晚安，星。好梦。")))
+        self.assertEqual(b._memory_answer("我最近在学什么"), "你说过「我最近在学吉他」。")
+        self.assertEqual(b._memory_answer("你记得我在学什么吗"), "记得，你说过「我最近在学吉他」。")
+
+    def test_topic_question_without_match_stays_honest(self):
+        b = Bot(dialogs(("今天有点累", "累了就歇会儿。")))
+        self.assertIn("不编", b._memory_answer("我最近在学什么"))
+
+
+if __name__ == "__main__":
+    unittest.main()
