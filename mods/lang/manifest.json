@@ -1,0 +1,13 @@
+{
+  "id": "lang",
+  "name": "语言兼容",
+  "version": "1.0.0",
+  "api": 2,
+  "description": "中英优先的语言识别与回答语言约定；其余语言按同一套规则扩展。",
+  "author": "Aster-ded",
+  "permissions": [],
+  "hooks": ["command"],
+  "commands": {
+    "/语言": "查看支持的语言与当前判定规则"
+  }
+}
