@@ -12,6 +12,17 @@ import agent_gui as core
 
 
 class DetectProfileTest(unittest.TestCase):
+    def test_parse_vram_single_and_multi(self):
+        self.assertEqual(core._parse_vram_mb("8192\n"), 8192)
+        self.assertEqual(core._parse_vram_mb("4096\n24576\n"), 24576)   # 多卡取最大
+        self.assertEqual(core._parse_vram_mb("N/A\n"), 0)
+        self.assertEqual(core._parse_vram_mb(""), 0)
+
+    def test_auto_means_hardware(self):
+        p, why = core.detect_profile(env={"ASTER_PROFILE": "auto"}, vram=0, ram=16)
+        self.assertEqual(p, "igpu")
+        self.assertNotIn("环境变量", why)
+
     def test_env_override_wins(self):
         p, why = core.detect_profile(env={"ASTER_PROFILE": "mobile"}, vram=24000, ram=32)
         self.assertEqual(p, "mobile")

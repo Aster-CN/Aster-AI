@@ -15,13 +15,13 @@
 | `low` | 无 NVIDIA，内存 ≤ 8 GB | 2048 | 0 | 128/128 | 192 | 核数/2 |
 | `mobile` | 手动 `ASTER_PROFILE=mobile` | 2048 | 0 | 128/64 | 128 | 核数/2 |
 
-- 判据：`nvidia-smi --query-gpu=memory.total` 取显存；`GlobalMemoryStatusEx` 取物理内存。
+- 判据：`nvidia-smi --query-gpu=memory.total` 取显存（多卡取最大）；`GlobalMemoryStatusEx` 取物理内存。
 - 覆盖顺序：**环境变量 > 档位默认**。可单独调 `ASTER_CTX` / `ASTER_BATCH` / `ASTER_UBATCH` /
-  `ASTER_MAX_TOKENS` / `ASTER_THREADS` / `ASTER_KV_RAM=0|1`。
-- 核显/无显卡档位自动带 `-nkvo`（KV 放内存）、`--cache-reuse 256`（复用 system 前缀），
-  并把 system 换成**精简版**（去掉语气示例，约束压到最短）。
-- `/大脑` 命令和 `tools/bm_report.py` 都会显示当前档位，日志里也有一行
-  `[内嵌] 档位 igpu（无独显，内存 16 GB）ctx=4096 ngl=0 b=256 ub=128 t=12`。
+  `ASTER_MAX_TOKENS` / `ASTER_THREADS` / `ASTER_KV_RAM=0|1`；`ASTER_PROFILE=auto` 等于不指定。
+- `igpu` / `low` / `mobile` 三档都走**精简 system**（`COMPACT_SYSTEM=True`，去掉语气示例、约束压到最短）
+  和历史 1 轮；核显档位自动带 `-nkvo`（KV 放内存）、`--cache-reuse 256`（复用 system 前缀）。
+- `/大脑` 命令和 `tools/bm_report.py` 都会显示当前档位，日志里固定有一行
+  `硬件档位 igpu（无独显，内存 16 GB）ctx=4096 ngl=0 b=256 ub=128 t=12`。
 
 ## 二、实测（本机 RTX 5060 Laptop 8 GB + i7 级 CPU）
 
@@ -62,8 +62,21 @@
 
 ## 四、验收清单（改这部分代码时照着跑）
 
-- [ ] `python -m unittest tests.test_profiles` 全绿；
-- [ ] `ASTER_PROFILE=igpu python -B lab\diag\probe_igpu.py`：引擎 5 s 内就绪、能生成；
-- [ ] 启动日志里有「档位 igpu…」且 `llama-server` 命令行含 `-ngl 0 -t N -nkvo --cache-reuse 256`；
+一条命令跑完（探测 → 单测 → 编译 → 冻结 exe 冒烟）：
+
+```bat
+python -B tools\build_compat.py
+python -B tools\build_compat.py --probe-only            :: 只看当前机器判成哪档
+python -B tools\build_compat.py --probe-only --profile igpu
+```
+
+`build_compat.py` 会把冻结 exe 起一次，读它自己的 `agent.log`，确认「硬件档位」这一行还在——
+档位逻辑只在源码里对是不够的，用户拿到的是 exe。
+
+手工核对项：
+
+- [ ] `python -B -m unittest tests.test_profiles` 全绿（18 例）；
+- [ ] `python -B lab\diag\probe_igpu.py`：引擎 5 s 内就绪、能生成；
+- [ ] 启动日志里有「硬件档位 …」且 `llama-server` 命令行含 `-ngl 0 -t N -nkvo --cache-reuse 256`；
 - [ ] `tools/bm_report.py` 的 `[大脑 B]` 段显示档位；
 - [ ] 核显档位下第一句会提示「首条要等一阵」，不假装很快。

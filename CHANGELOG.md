@@ -7,6 +7,7 @@
 ### 变化
 
 - **核显 / 无显卡 / 移动端五档自适应**：启动探测（`nvidia-smi` 显存 + 物理内存）分 `full/small/igpu/low/mobile`；核显与低配走 CPU（`-ngl 0`）、KV 放内存（`-nkvo`）、前缀复用（`--cache-reuse 256`）、精简 system（去掉语气示例）与更短历史，输出上限随档位收窄；`ASTER_PROFILE` 与 `ASTER_CTX/BATCH/UBATCH/THREADS/MAX_TOKENS/KV_RAM` 可覆盖。实测 CPU 档引擎 3.7 s 就绪、短 prompt 16 token 生成 1.2 s；600~900 token 的首次对话仍需 7~12 分钟，见 `docs/compat-igpu-mobile.md`。
+- **兼容编译程序 `tools/build_compat.py`**：一条命令跑完「探测 → 单测 → PyInstaller onedir + zip → 冻结 exe 冒烟」，并从 exe 自己的日志里核对「硬件档位」行——档位只在源码里对是不够的。支持 `--probe-only` / `--profile igpu` / `--skip-tests` / `--skip-build`。
 - **孤儿引擎自愈**：启动前扫一遍 `llama-server.exe`，**只清理命令行指向本引擎目录/本模型的**那些（跨 home 残留的旧实例也认得）；探活改三层（tasklist → PowerShell → OpenProcess），沙箱/受限环境里也能判断；`ASTER_NO_REAP=1` 可关。
 - **资源旋钮（实测见 docs/deploy-ladder.md）**：`ASTER_CTX` / `ASTER_BATCH` / `ASTER_UBATCH` / `ASTER_KV_RAM`（KV 放内存）/ `ASTER_IDLE_UNLOAD`（空闲卸载）。默认 `-b 512 -ub 256`，8192 上下文下显存 3023 → 2980 MiB；`-nkvo` 再省 317 MiB（换 ~340 MB 内存）。
 - **缺脑不再等于死代码（开放启动）**：121-BM 的 B（本地大脑）缺失时，只要用户配了云端 API 就降级运行并标注「不是完整的 121-BM」；两者都没有时**应用本体照常启动**（界面可用），用 `/导入大脑` 线下补脑或用设置里填云端 key。只有 `ASTER_STRICT_121BM=1` 时才硬拦（给 CI/打包自检用）。

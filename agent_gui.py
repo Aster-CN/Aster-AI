@@ -323,6 +323,16 @@ PROFILE_PRESETS = {
 }
 
 
+def _parse_vram_mb(text):
+    r"""从 nvidia-smi 的输出里取显存（多卡取最大）；解析不出来返回 0。单独拆出来方便测试。"""
+    vals = []
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if s.isdigit():
+            vals.append(int(s))
+    return max(vals) if vals else 0
+
+
 def _gpu_vram_mb():
     r"""NVIDIA 独显显存（MB）；没有 nvidia-smi 或调用失败返回 0。"""
     try:
@@ -330,7 +340,7 @@ def _gpu_vram_mb():
                               "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=8,
                              creationflags=subprocess.CREATE_NO_WINDOW).stdout
-        return max(int(x.strip()) for x in (out or "").splitlines() if x.strip().isdigit())
+        return _parse_vram_mb(out)
     except Exception:
         return 0
 
@@ -403,7 +413,7 @@ def apply_profile(profile=None, env=None):
 
 PROFILE, PROFILE_REASON = detect_profile()
 _PROFILE_KNOBS = apply_profile(PROFILE)
-COMPACT_SYSTEM = _PROFILE_KNOBS["profile"] in ("low", "mobile")   # 低配：system 只留最短约束
+COMPACT_SYSTEM = _PROFILE_KNOBS["profile"] in ("igpu", "low", "mobile")   # 无独显：system 只留最短约束
 EMBED_CTX = _PROFILE_KNOBS["ctx"]          # 实测：中文 1 字≈1 token，8192 能容 8154 字
 EMBED_NGL = _PROFILE_KNOBS["ngl"]
 EMBED_THREADS = _PROFILE_KNOBS["threads"]
@@ -2272,6 +2282,8 @@ class AI_Agent:
         _mode_note = {"local": "", "cloud": "，大脑: 云端降级",
                       "none": "，大脑: 未安装", "debug": "，大脑: 调试豁免"}.get(st.get("mode"), "")
         self.log("系统", f"🌟 Aster AI v{APP_VERSION} 已启动（后端: {self.soul.get('active_backend')}，本地: {'✅' if self.soul.get('local_ready') else '⏳'}{_mode_note}）。")
+        file_log("系统", f"硬件档位 {PROFILE}（{PROFILE_REASON}）ctx={EMBED_CTX} ngl={EMBED_NGL} "
+                       f"b={EMBED_BATCH} ub={EMBED_UBATCH} t={EMBED_THREADS} max_tokens={EMBED_MAX_TOKENS}")
         if st.get("mode") == "local" and PROFILE in ("igpu", "low", "mobile"):
             # 老实说：CPU/核显跑 3.5B，生成长度没问题，慢在 prompt 处理
             self.log("系统", f"🖥️ 硬件档位：{PROFILE}（{PROFILE_REASON}）。本地大脑走 CPU，"
