@@ -6,6 +6,8 @@
 
 ### 变化
 
+- **孤儿引擎自愈**：启动前扫一遍 `llama-server.exe`，**只清理命令行指向本引擎目录/本模型的**那些（跨 home 残留的旧实例也认得）；探活改三层（tasklist → PowerShell → OpenProcess），沙箱/受限环境里也能判断；`ASTER_NO_REAP=1` 可关。
+- **资源旋钮（实测见 docs/deploy-ladder.md）**：`ASTER_CTX` / `ASTER_BATCH` / `ASTER_UBATCH` / `ASTER_KV_RAM`（KV 放内存）/ `ASTER_IDLE_UNLOAD`（空闲卸载）。默认 `-b 512 -ub 256`，8192 上下文下显存 3023 → 2980 MiB；`-nkvo` 再省 317 MiB（换 ~340 MB 内存）。
 - **缺脑不再等于死代码（开放启动）**：121-BM 的 B（本地大脑）缺失时，只要用户配了云端 API 就降级运行并标注「不是完整的 121-BM」；两者都没有时**应用本体照常启动**（界面可用），用 `/导入大脑` 线下补脑或用设置里填云端 key。只有 `ASTER_STRICT_121BM=1` 时才硬拦（给 CI/打包自检用）。
 - **线下导入本地大脑**：`/导入大脑：<引擎目录>` 或 `/导入大脑：<xxx.gguf>`，路径记进灵魂（`engine_dir` / `model_path`），重启后由主体自己拉起；解析优先级 环境变量 `ASTER_ENGINE_DIR` > 灵魂记忆 > 默认布局。策略文档见 docs/STRATEGY.md。
 - **混合模式策略定为「合作协议」**（hybrid_strategy=protocol，默认）：本地写草稿+自评，云端只成稿、不许加事实，本地按协议验收；coop / draft / merge 保留为对照与回退开关。决策记录见 docs/decisions/0001-hybrid-protocol.md。

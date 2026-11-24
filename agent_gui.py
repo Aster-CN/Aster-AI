@@ -307,8 +307,13 @@ def require_brain(strict=False):
     return st
 
 
-EMBED_CTX = 8192          # 实测：中文 1 字≈1 token，8192 能容 8154 字；4096 只能 4041 字
+EMBED_CTX = int(os.environ.get("ASTER_CTX") or 8192)   # 实测：中文 1 字≈1 token，8192 能容 8154 字
 EMBED_PROMPT_CHARS = 6000  # 安全裁剪线（>6000 字才裁），留出 system 与 max_tokens 余量
+# 显存 / 内存旋钮：默认值保守，能跑得动就少占一点
+EMBED_BATCH = int(os.environ.get("ASTER_BATCH") or 512)      # -b：逻辑批
+EMBED_UBATCH = int(os.environ.get("ASTER_UBATCH") or 256)    # -ub：物理批（吃显存的大头）
+EMBED_KV_RAM = os.environ.get("ASTER_KV_RAM") == "1"         # -nkvo：KV cache 放内存而不是显存
+EMBED_IDLE_UNLOAD = int(os.environ.get("ASTER_IDLE_UNLOAD") or 0)  # 空闲多少秒卸载引擎（0=不卸载）
 _EMBEDDED_LOCK = threading.Lock()
 _ATEXIT_DONE = {"v": False}
 _EMBEDDED_LOG = {"f": None, "ctx": None, "ngl": None}
@@ -353,13 +358,45 @@ PID_FILE = os.path.join(HOME_DIR, "llama-server.pid")
 
 
 def _pid_alive(pid):
+    r"""进程是否还活着：tasklist → PowerShell → OpenProcess 三层，任一层说活着就算活着。
+
+    （沙箱/受限环境里 tasklist 可能被拒，不能只靠它；OpenProcess 用 SYNCHRONIZE 权限，
+    只探活不杀进程。）
+    """
     try:
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {int(pid)}", "/NH"],
-                             capture_output=True, text=True, timeout=10,
-                             creationflags=subprocess.CREATE_NO_WINDOW).stdout
-        return str(int(pid)) in out
+        pid = int(pid)
     except Exception:
         return False
+    if pid <= 0:
+        return False
+    try:
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                             capture_output=True, text=True, timeout=10,
+                             creationflags=subprocess.CREATE_NO_WINDOW).stdout or ""
+        if str(pid) in out:
+            return True
+    except Exception:
+        pass
+    try:
+        ps = f"if(Get-Process -Id {pid} -ErrorAction SilentlyContinue){{'1'}}"
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                             capture_output=True, text=True, timeout=12,
+                             creationflags=subprocess.CREATE_NO_WINDOW).stdout or ""
+        if out.strip() == "1":
+            return True
+    except Exception:
+        pass
+    try:
+        import ctypes
+        from ctypes import wintypes
+        SYNCHRONIZE = 0x00100000
+        h = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+        if h:
+            ctypes.windll.kernel32.CloseHandle(h)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _kill_stale_embedded():
@@ -381,6 +418,105 @@ def _kill_stale_embedded():
         file_log("内嵌", f"清理孤儿引擎失败 pid={pid}: {e}")
 
 
+def _engine_args(model, ctx_size, ngl, port):
+    r"""拼 llama-server 参数：上下文/批大小/显存策略都从这里出，方便测试与调参。"""
+    args = [embedded_server_path() or "llama-server", "-m", model, "-c", str(ctx_size),
+            "-ngl", str(ngl), "--host", "127.0.0.1", "--port", str(port),
+            "--no-webui", "--jinja"]
+    if EMBED_BATCH > 0:
+        args += ["-b", str(EMBED_BATCH)]
+    if EMBED_UBATCH > 0:
+        args += ["-ub", str(EMBED_UBATCH)]
+    if EMBED_KV_RAM:
+        args.append("-nkvo")          # KV cache 留在内存：显存紧的机器（或核显）更稳
+    return args
+
+
+def _proc_cmdline(pid):
+    r"""取进程命令行（PowerShell CIM）；拿不到返回 ""。只在清理孤儿引擎时用。"""
+    try:
+        ps = ("$p=Get-CimInstance Win32_Process -Filter \"ProcessId=%d\"; "
+              "if($p){$p.CommandLine}" % int(pid))
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                             capture_output=True, text=True, timeout=12,
+                             creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        return (out or "").strip()
+    except Exception:
+        return ""
+
+
+def _is_our_engine(cmdline, engine=None, model=None):
+    r"""命令行里带我们的引擎目录或模型路径，才认作「我们的 llama-server」。"""
+    s = (cmdline or "").lower().replace("/", "\\")
+    if not s:
+        return False
+    eng = os.path.abspath(engine or ENGINE_DIR).lower().replace("/", "\\")
+    _mod = (model or embedded_model_path() or "").strip()
+    mod = os.path.abspath(_mod).lower().replace("/", "\\") if _mod else ""
+    if eng and eng in s:
+        return True
+    return bool(mod) and mod in s
+
+
+def _scan_engine_pids():
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq llama-server.exe", "/FO", "CSV", "/NH"],
+                             capture_output=True, text=True, timeout=12,
+                             creationflags=subprocess.CREATE_NO_WINDOW).stdout or ""
+    except Exception:
+        out = ""
+    pids = []
+    for line in out.splitlines():
+        parts = [p.strip('"') for p in line.split('","')]
+        if parts and parts[0].lower().strip('"').startswith("llama-server"):
+            try:
+                pids.append(int(parts[1]))
+            except Exception:
+                pass
+    if pids:
+        return pids
+    # tasklist 被策略挡住时，用 PowerShell 兜一层（只读，不杀）
+    try:
+        ps = ("Get-Process llama-server -ErrorAction SilentlyContinue | "
+              "ForEach-Object { $_.Id }")
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                             capture_output=True, text=True, timeout=12,
+                             creationflags=subprocess.CREATE_NO_WINDOW).stdout or ""
+        for tok in out.split():
+            if tok.strip().isdigit():
+                pids.append(int(tok.strip()))
+    except Exception:
+        pass
+    return pids
+
+
+def _reap_orphan_engines():
+    r"""清理「上一轮没退干净、又不属于当前进程」的引擎：它们白占显存与内存。
+
+    只动命令行里明确指向本引擎目录/本模型文件的 llama-server，别的进程一概不碰。
+    设 ASTER_NO_REAP=1 可关闭。
+    """
+    if os.environ.get("ASTER_NO_REAP") == "1":
+        return []
+    me = _EMBEDDED.get("proc")
+    me_pid = getattr(me, "pid", None)
+    killed = []
+    for pid in _scan_engine_pids():
+        if me_pid and pid == me_pid:
+            continue
+        cmd = _proc_cmdline(pid)
+        if not _is_our_engine(cmd):
+            continue
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"], capture_output=True,
+                           timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+            killed.append(pid)
+            file_log("内嵌", f"清理孤儿引擎 pid={pid}（命令行指向本引擎）")
+        except Exception as e:
+            file_log("内嵌", f"清理孤儿引擎失败 pid={pid}: {e}")
+    return killed
+
+
 def _spawn_embedded(ctx_size, ngl, timeout):
     """按给定参数拉一次引擎：stderr 落盘，健康检查通过才算成功。"""
     import threading as _th
@@ -393,8 +529,7 @@ def _spawn_embedded(ctx_size, ngl, timeout):
         logf.flush()
     except Exception:
         logf = None
-    args = [exe, "-m", model, "-c", str(ctx_size), "-ngl", str(ngl), "--host", "127.0.0.1",
-            "--port", str(port), "--no-webui", "--jinja"]
+    args = _engine_args(model, ctx_size, ngl, port)
     try:
         proc = subprocess.Popen(args, cwd=engine_cwd(), creationflags=subprocess.CREATE_NO_WINDOW,
                                 stdout=subprocess.DEVNULL, stderr=(logf or subprocess.DEVNULL))
@@ -446,6 +581,7 @@ def _start_embedded_locked(timeout=180):
     if proc is not None:  # 上次的进程已经死了/半死，清干净再起
         stop_embedded()
     _kill_stale_embedded()
+    _reap_orphan_engines()
     _atexit_once()
     # 显存吃紧时逐级降级：全量 GPU → 小上下文 → 纯 CPU
     plans = [(EMBED_CTX, 99, timeout), (4096, 99, timeout), (2048, 0, timeout)]
@@ -2353,6 +2489,12 @@ class AI_Agent:
         try:
             if not self._busy:
                 self._update_status()
+            if EMBED_IDLE_UNLOAD > 0 and _EMBEDDED.get("proc") is not None:
+                last = getattr(self, "_last_active", 0) or 0
+                if last and time.time() - last > EMBED_IDLE_UNLOAD:
+                    stop_embedded()
+                    file_log("内嵌", f"空闲 {EMBED_IDLE_UNLOAD}s，卸载引擎释放显存/内存")
+                    self.log("系统", f"😴 空闲 {EMBED_IDLE_UNLOAD}s，已卸载本地引擎（腾出显存）；下一条消息会自动重启。")
             self.root.after(60000, self._tick)
         except Exception:
             pass
@@ -4350,6 +4492,7 @@ class AI_Agent:
         return text
 
     def process(self, text):
+        self._last_active = time.time()
         try:
             if _is_log_tag_input(text):
                 self.log("系统", "⚠️ 这是日志标签，不是指令。")
