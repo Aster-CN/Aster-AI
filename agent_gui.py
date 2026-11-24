@@ -2696,6 +2696,8 @@ class AI_Agent:
         # 只喊名字（Aster）不算「说英文」：应一声仍用默认语言
         if re.fullmatch(r"(?i)\s*aster\s*", t):
             return ""
+        # 名字混在中文里（「你好，Aster」）不能把整句判成英文
+        t = re.sub(r"(?i)\baster\b", " ", t)
         cjk = len(re.findall(r"[\u4e00-\u9fff]", t))
         latin = len(re.findall(r"[A-Za-z]", t))
         if cjk >= 2 and cjk >= latin:
@@ -2728,9 +2730,22 @@ class AI_Agent:
             return cjk >= 2
         return True
 
-    def _local_system(self, system=None):
+    def _local_system(self, system=None, lang=None):
         """本地小模型天生爱当客服，调用时额外压风格约束，再给几个短例子锚住语气。"""
         base = system or ""
+        lang = lang or getattr(self, "_turn_lang", "")
+        if lang == "en":
+            # 英文回合：整段英文写约束，且不用中文 persona（中文 persona 会把 3B 带回去说中文）
+            return ("You are Aster (星 AI), Xing's companion AI, running locally. "
+                    "Speak like a friend: short, warm, honest.\n"
+                    "【English mode】The user writes in English: answer ONLY in English, "
+                    "one or two short sentences (10~40 words). Don't ask \"how can I help\". "
+                    "Don't end with a question mark. No lists, no headings. "
+                    "Call the user \"Xing\"; when asked who you are, say only \"I'm Aster (星 AI)\". "
+                    "Never invent memories, weather, books or songs; if you don't remember, say so."
+                    "\nExamples (learn length and tone, don't copy): "
+                    "\"How was your day?\" → \"Quiet here. Glad you're back, Xing.\" "
+                    "\"I can't sleep\" → \"No rush to sleep. Tell me what's on your mind.\"")
         # 有外部资料时，3B 容易只挑一句碎片就答；单独加一条，要求说清要点并给出处
         extra = ""
         if "外部资料" in base:
@@ -3050,7 +3065,7 @@ class AI_Agent:
         if not t:
             return t
         # 模型偶尔会把说话人标签一起吐出来（「星：好久不见」「Aster：…」），去掉
-        t = re.sub(r"^(?:星|Aster|AI|用户|助手)\s*[：:]\s*", "", t, flags=re.I)
+        t = re.sub(r"^(?:星|Aster|AI|用户|助手)(?:\s*[（(][^）)]*[）)])?\s*[：:]\s*", "", t, flags=re.I)
         t = re.sub(r"[ \t]+\n", "\n", t)
         t = re.sub(r"\n\s*\n+", "\n", t).strip()
         # 「…来源：a、b、htt」这种被 token 上限截断的尾巴，宁可去掉也别露个半截地址
@@ -4452,8 +4467,27 @@ class AI_Agent:
         bad = (len(text) < self.REPLY_MIN or len(text) > self.REPLY_MAX
                or echo or self._is_meta_reply(text)
                or copied or asking or greet or bool(miss))
+        _tl = getattr(self, "_turn_lang", "")
+        if _tl and not self._reply_lang_ok(text, _tl):
+            bad = True                        # 语言不对也算不合格（英文回合答了中文）
         if not bad and not (ident and "Aster" not in text):
             return soft(ans)
+        if bad and getattr(self, "_turn_lang", "") == "en":
+            file_log("本地", f"英文回合回复不合格({len(text)}字)，重试一次: {text[:30]!r}")
+            sys2 = ((self._local_system(system) or "").rstrip()
+                    + "\nAnswer in English only, one or two short sentences. "
+                      "Do not end with a question mark.")
+            try:
+                again = (self.chat_req("local", self._local_prompt(prompt), sys2) or "").strip()
+            except Exception as e:
+                file_log("本地", f"重试失败: {e}")
+                again = ""
+            ok = (len(again) >= self.REPLY_MIN and len(again) <= self.REPLY_MAX
+                  and self._reply_lang_ok(again, "en")
+                  and not again.rstrip().endswith(("?", "？")))
+            if ok:
+                return again
+            return text if self._reply_lang_ok(text, "en") else "I'm here, Xing."
         file_log("本地", f"回复不合格({len(text)}字)，重试一次: {text[:30]!r}")
         # 要求写进 system，不写进用户那一轮——写进用户轮，3B 会原样把要求当成回答
         tips = ["用一句自然的中文回答，不要只回一个称呼"]
@@ -4782,6 +4816,7 @@ class AI_Agent:
             sys_prompt = self._persona()
             # 语言兼容：用户说英文就答英文（中文是默认，不加指令）
             lang = self._detect_lang(text)
+            self._turn_lang = lang
             lang_note = self._lang_directive(lang)
             if lang_note:
                 sys_prompt += "\n" + lang_note

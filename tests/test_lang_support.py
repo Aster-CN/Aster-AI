@@ -90,5 +90,23 @@ class LangModTest(unittest.TestCase):
         self.assertIsNone(mod.command(Ctx(), "/别的", ""))
 
 
+class EnglishModeTest(unittest.TestCase):
+    class A:
+        REPLY_MIN = 5
+        REPLY_MAX = 60
+
+    def test_name_inside_chinese_is_not_english(self):
+        self.assertEqual(core.AI_Agent._detect_lang("你好，Aster"), "zh")
+
+    def test_english_system_is_english_only(self):
+        sysen = core.AI_Agent._local_system(self.A(), None, lang="en")
+        self.assertIn("English mode", sysen)
+        self.assertNotIn("【本地约束】", sysen)
+
+    def test_speaker_label_with_paren_is_stripped(self):
+        out = core.AI_Agent._tidy_reply("Aster (星 AI): You are welcome.")
+        self.assertFalse(out.startswith("Aster"))
+
+
 if __name__ == "__main__":
     unittest.main()
