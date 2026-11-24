@@ -84,6 +84,9 @@ def main():
 
     # ---- 大脑 B ----
     out.append("[大脑 B]")
+    out.append("  档位        : %s（%s）ctx=%d ngl=%d b=%d ub=%d t=%d"
+               % (core.PROFILE, core.PROFILE_REASON, core.EMBED_CTX, core.EMBED_NGL,
+                  core.EMBED_BATCH, core.EMBED_UBATCH, core.EMBED_THREADS))
     if not st["ok"]:
         for p in st["problems"]:
             out.append("  ❌ " + p)

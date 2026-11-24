@@ -1,0 +1,69 @@
+# 核显 / 无显卡 / 移动端兼容说明
+
+目标：同一份代码、同一份 121-BM 数据，在**核显**和**手机**上也能用——不是「能启动」，
+而是「能对话、知道慢在哪、有退路」。
+
+## 一、档位是怎么选的
+
+启动时自动探测，也可以用 `ASTER_PROFILE` 强制指定：
+
+| 档位 | 自动判定 | 上下文 | `-ngl` | 批 | 输出上限 | 线程 |
+|---|---|---|---|---|---|---|
+| `full` | NVIDIA 显存 ≥ 5000 MB | 8192 | 99 | 512/256 | 512 | — |
+| `small` | 有 NVIDIA，显存 < 5000 MB | 4096 | 18（部分卸载） | 256/128 | 320 | — |
+| `igpu` | 无 NVIDIA，内存 > 8 GB | 4096 | 0 | 256/128 | 256 | 核数/2 |
+| `low` | 无 NVIDIA，内存 ≤ 8 GB | 2048 | 0 | 128/128 | 192 | 核数/2 |
+| `mobile` | 手动 `ASTER_PROFILE=mobile` | 2048 | 0 | 128/64 | 128 | 核数/2 |
+
+- 判据：`nvidia-smi --query-gpu=memory.total` 取显存；`GlobalMemoryStatusEx` 取物理内存。
+- 覆盖顺序：**环境变量 > 档位默认**。可单独调 `ASTER_CTX` / `ASTER_BATCH` / `ASTER_UBATCH` /
+  `ASTER_MAX_TOKENS` / `ASTER_THREADS` / `ASTER_KV_RAM=0|1`。
+- 核显/无显卡档位自动带 `-nkvo`（KV 放内存）、`--cache-reuse 256`（复用 system 前缀），
+  并把 system 换成**精简版**（去掉语气示例，约束压到最短）。
+- `/大脑` 命令和 `tools/bm_report.py` 都会显示当前档位，日志里也有一行
+  `[内嵌] 档位 igpu（无独显，内存 16 GB）ctx=4096 ngl=0 b=256 ub=128 t=12`。
+
+## 二、实测（本机 RTX 5060 Laptop 8 GB + i7 级 CPU）
+
+| 场景 | 结果 |
+|---|---|
+| 独显 full 档 | 显存 2980 MiB，引擎 3 s 就绪，回答 1~3 s |
+| 核显/CPU 档，短 prompt（10 token） | 引擎 **3.7 s** 就绪，生成 16 token **1.2 s** |
+| 核显/CPU 档，纯 CPU 3B 参考（早前实测） | prompt 处理 **1.39 tok/s**，生成 **12.6 tok/s** |
+
+### 慢在哪：prefill 是墙，不是生成
+
+真实一轮对话的 prompt ≈ system(600~800 字) + 记忆 + 历史 + 用户话，约 **600~900 token**。
+按 1.2~1.4 tok/s 的 prompt 处理速度，**第一句要等 7~12 分钟**；之后同一会话因为
+`--cache-reuse` 能复用前缀，后续句子快很多（但仍受新增长度影响）。
+
+所以「核显能用」的定义是：**短句、连续对话可以忍；不要指望它替代云端做长文**。
+
+### 三条缓解路径（按性价比排序）
+
+1. **切云端**：设置里填 key，档位不变，本地只做兜底。这是核显/手机用户最现实的选择。
+2. **换更小的量化**：Q4_0（1.7 GB）/ Q3_K_M（1.4 GB）能少读盘、少占内存，prefill 略快；
+   模型变小不会让 CPU 变快很多，但内存压力小、冷启动快。
+3. **缩 prompt**：`ASTER_CTX=2048` + 精简 system（档位已自动）+ 历史只带 1 轮
+   （`COMPACT_SYSTEM` 已自动）。
+
+## 三、手机端
+
+桌面端是 Tkinter，**不能直接跑在手机上**；能带走的是三样东西：
+
+1. **GGUF 模型**（Q4_K_M 2.16 GB / Q4_0 1.7 GB / Q3_K_M 1.4 GB）；
+2. **llama.cpp 引擎**（Android JNI / iOS Metal 各自编译，不需要 Python）；
+3. **121-BM 的数据文件**（`aster_soul.json` / `aster_memory.json` / `aster_cloud.db`），
+   格式与桌面完全一致，拷过去即可。
+
+`mobile` 档位的参数（ctx 2048 / ub 64 / max_tokens 128 / `-nkvo`）就是给移植参考用的：
+先保证内存峰值 ≈ 模型 2.1 GB + KV 200 MB + 进程 300 MB ≈ **2.7 GB**，
+再看手机是否扛得住；扛不住就降到 Q3_K_M（≈2 GB 峰值）。
+
+## 四、验收清单（改这部分代码时照着跑）
+
+- [ ] `python -m unittest tests.test_profiles` 全绿；
+- [ ] `ASTER_PROFILE=igpu python -B lab\diag\probe_igpu.py`：引擎 5 s 内就绪、能生成；
+- [ ] 启动日志里有「档位 igpu…」且 `llama-server` 命令行含 `-ngl 0 -t N -nkvo --cache-reuse 256`；
+- [ ] `tools/bm_report.py` 的 `[大脑 B]` 段显示档位；
+- [ ] 核显档位下第一句会提示「首条要等一阵」，不假装很快。

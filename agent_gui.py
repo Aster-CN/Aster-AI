@@ -307,12 +307,113 @@ def require_brain(strict=False):
     return st
 
 
-EMBED_CTX = int(os.environ.get("ASTER_CTX") or 8192)   # 实测：中文 1 字≈1 token，8192 能容 8154 字
-EMBED_PROMPT_CHARS = 6000  # 安全裁剪线（>6000 字才裁），留出 system 与 max_tokens 余量
+# ---------- 硬件档位：独显 / 小显存 / 核显 / 无显卡 / 移动端 ----------
+# 目标：同一份代码，在核显和无显卡的机器上也能跑起来（不是「能启动」，是「能用」）。
+PROFILE_PRESETS = {
+    "full":   {"ctx": 8192, "ngl": 99, "batch": 512, "ubatch": 256, "kv_ram": False,
+               "max_tokens": 512, "label": "独立显卡"},
+    "small":  {"ctx": 4096, "ngl": 18, "batch": 256, "ubatch": 128, "kv_ram": True,
+               "max_tokens": 320, "label": "小显存独显（4 GB 级，部分层卸载）"},
+    "igpu":   {"ctx": 4096, "ngl": 0, "batch": 256, "ubatch": 128, "kv_ram": True,
+               "max_tokens": 256, "label": "核显 / 无 CUDA"},
+    "low":    {"ctx": 2048, "ngl": 0, "batch": 128, "ubatch": 128, "kv_ram": True,
+               "max_tokens": 192, "label": "无显卡 / 内存 ≤8 GB"},
+    "mobile": {"ctx": 2048, "ngl": 0, "batch": 128, "ubatch": 64, "kv_ram": True,
+               "max_tokens": 128, "label": "移动端（移植参考档）"},
+}
+
+
+def _gpu_vram_mb():
+    r"""NVIDIA 独显显存（MB）；没有 nvidia-smi 或调用失败返回 0。"""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total",
+                              "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=8,
+                             creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        return max(int(x.strip()) for x in (out or "").splitlines() if x.strip().isdigit())
+    except Exception:
+        return 0
+
+
+def _total_ram_gb():
+    r"""物理内存（GB，取整）；拿不到返回 0。"""
+    try:
+        import ctypes
+
+        class _Mem(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+        m = _Mem()
+        m.dwLength = ctypes.sizeof(_Mem)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return int(m.ullTotalPhys / (1024 ** 3))
+    except Exception:
+        return 0
+
+
+def detect_profile(env=None, vram=None, ram=None):
+    r"""选档位：环境变量优先，其次按显存/内存判断。返回 (profile, 理由)。"""
+    env = os.environ if env is None else env
+    forced = (env.get("ASTER_PROFILE") or "").strip().lower()
+    if forced in PROFILE_PRESETS:
+        return forced, "环境变量 ASTER_PROFILE"
+    vram = _gpu_vram_mb() if vram is None else vram
+    ram = _total_ram_gb() if ram is None else ram
+    if vram >= 5000:
+        return "full", f"独显 {vram} MB"
+    if vram > 0:
+        return "small", f"小显存独显 {vram} MB"
+    if ram and ram <= 8:
+        return "low", f"无独显，内存 {ram} GB"
+    return "igpu", f"无独显，内存 {ram or '未知'} GB"
+
+
+def apply_profile(profile=None, env=None):
+    r"""把档位翻译成具体旋钮；显式环境变量永远赢过档位默认值。"""
+    env = os.environ if env is None else env
+    name = profile or detect_profile(env=env)[0]
+    p = dict(PROFILE_PRESETS.get(name) or PROFILE_PRESETS["igpu"])
+
+    def _pick(key, env_key, cast=int):
+        raw = env.get(env_key)
+        if raw not in (None, ""):
+            try:
+                return cast(raw)
+            except Exception:
+                return p[key]
+        return p[key]
+
+    out = dict(p)
+    out["profile"] = name if name in PROFILE_PRESETS else "igpu"
+    out["ctx"] = _pick("ctx", "ASTER_CTX")
+    out["batch"] = _pick("batch", "ASTER_BATCH")
+    out["ubatch"] = _pick("ubatch", "ASTER_UBATCH")
+    out["max_tokens"] = _pick("max_tokens", "ASTER_MAX_TOKENS")
+    out["kv_ram"] = (env.get("ASTER_KV_RAM") == "1") if env.get("ASTER_KV_RAM") in ("0", "1") else p["kv_ram"]
+    out["threads"] = int(env.get("ASTER_THREADS") or 0)
+    if out["ngl"] == 0 and out["threads"] <= 0:
+        # 纯 CPU / 核显：留一半核给界面和系统，太少会卡，太多会抢
+        out["threads"] = max(2, (os.cpu_count() or 4) // 2)
+    return out
+
+
+PROFILE, PROFILE_REASON = detect_profile()
+_PROFILE_KNOBS = apply_profile(PROFILE)
+COMPACT_SYSTEM = _PROFILE_KNOBS["profile"] in ("low", "mobile")   # 低配：system 只留最短约束
+EMBED_CTX = _PROFILE_KNOBS["ctx"]          # 实测：中文 1 字≈1 token，8192 能容 8154 字
+EMBED_NGL = _PROFILE_KNOBS["ngl"]
+EMBED_THREADS = _PROFILE_KNOBS["threads"]
+EMBED_MAX_TOKENS = _PROFILE_KNOBS["max_tokens"]
+# 安全裁剪线：上下文越小，prompt 预算越紧（按 0.55 字/token 折算，给 system 与输出留余量）
+EMBED_PROMPT_CHARS = max(1200, int(EMBED_CTX * 0.55))
 # 显存 / 内存旋钮：默认值保守，能跑得动就少占一点
-EMBED_BATCH = int(os.environ.get("ASTER_BATCH") or 512)      # -b：逻辑批
-EMBED_UBATCH = int(os.environ.get("ASTER_UBATCH") or 256)    # -ub：物理批（吃显存的大头）
-EMBED_KV_RAM = os.environ.get("ASTER_KV_RAM") == "1"         # -nkvo：KV cache 放内存而不是显存
+EMBED_BATCH = _PROFILE_KNOBS["batch"]        # -b：逻辑批
+EMBED_UBATCH = _PROFILE_KNOBS["ubatch"]      # -ub：物理批（吃显存的大头）
+EMBED_KV_RAM = _PROFILE_KNOBS["kv_ram"]      # -nkvo：KV cache 放内存而不是显存
 EMBED_IDLE_UNLOAD = int(os.environ.get("ASTER_IDLE_UNLOAD") or 0)  # 空闲多少秒卸载引擎（0=不卸载）
 _EMBEDDED_LOCK = threading.Lock()
 _ATEXIT_DONE = {"v": False}
@@ -419,16 +520,21 @@ def _kill_stale_embedded():
 
 
 def _engine_args(model, ctx_size, ngl, port):
-    r"""拼 llama-server 参数：上下文/批大小/显存策略都从这里出，方便测试与调参。"""
+    r"""拼 llama-server 参数：上下文/批大小/显存策略/线程都从这里出，方便测试与调参。"""
     args = [embedded_server_path() or "llama-server", "-m", model, "-c", str(ctx_size),
             "-ngl", str(ngl), "--host", "127.0.0.1", "--port", str(port),
             "--no-webui", "--jinja"]
+    if EMBED_THREADS > 0 and ngl == 0:
+        args += ["-t", str(EMBED_THREADS)]   # 纯 CPU/核显才需要指定线程，独显给了也没用
     if EMBED_BATCH > 0:
         args += ["-b", str(EMBED_BATCH)]
     if EMBED_UBATCH > 0:
         args += ["-ub", str(EMBED_UBATCH)]
     if EMBED_KV_RAM:
         args.append("-nkvo")          # KV cache 留在内存：显存紧的机器（或核显）更稳
+    if ngl == 0:
+        # CPU / 核显：prompt 处理是瓶颈（实测 ~1.4 tok/s），靠前缀复用省掉重复的 system 重算
+        args += ["--cache-reuse", "256"]
     return args
 
 
@@ -583,9 +689,17 @@ def _start_embedded_locked(timeout=180):
     _kill_stale_embedded()
     _reap_orphan_engines()
     _atexit_once()
-    # 显存吃紧时逐级降级：全量 GPU → 小上下文 → 纯 CPU
-    plans = [(EMBED_CTX, 99, timeout), (4096, 99, timeout), (2048, 0, timeout)]
+    file_log("内嵌", f"档位 {PROFILE}（{PROFILE_REASON}）ctx={EMBED_CTX} ngl={EMBED_NGL} "
+                    f"b={EMBED_BATCH} ub={EMBED_UBATCH} t={EMBED_THREADS}")
+    # 显存吃紧时逐级降级：本机档位 → 小上下文 → 纯 CPU（档位本来就是 CPU 时不重复）
+    plans = [(EMBED_CTX, EMBED_NGL, timeout), (4096, EMBED_NGL, timeout), (2048, 0, timeout)]
+    if PROFILE in ("low", "mobile", "igpu"):
+        plans = [(EMBED_CTX, EMBED_NGL, timeout), (2048, 0, timeout), (1024, 0, timeout)]
+    seen = set()
     for ctx_size, ngl, tmo in plans:
+        if (ctx_size, ngl) in seen:
+            continue
+        seen.add((ctx_size, ngl))
         base, logf = _spawn_embedded(ctx_size, ngl, tmo)
         if base:
             _EMBEDDED_LOG.update(f=logf, ctx=ctx_size, ngl=ngl)
@@ -666,7 +780,8 @@ def _post_chat(base, messages, temperature, max_tokens):
                          timeout=(10, 180))
 
 
-def embedded_chat(messages, temperature=0.7, max_tokens=512):
+def embedded_chat(messages, temperature=0.7, max_tokens=None):
+    max_tokens = EMBED_MAX_TOKENS if max_tokens is None else max_tokens   # 低配档位输出更短
     messages = _shrink_messages(messages)
     base = start_embedded()
     if not base:
@@ -2157,6 +2272,11 @@ class AI_Agent:
         _mode_note = {"local": "", "cloud": "，大脑: 云端降级",
                       "none": "，大脑: 未安装", "debug": "，大脑: 调试豁免"}.get(st.get("mode"), "")
         self.log("系统", f"🌟 Aster AI v{APP_VERSION} 已启动（后端: {self.soul.get('active_backend')}，本地: {'✅' if self.soul.get('local_ready') else '⏳'}{_mode_note}）。")
+        if st.get("mode") == "local" and PROFILE in ("igpu", "low", "mobile"):
+            # 老实说：CPU/核显跑 3.5B，生成长度没问题，慢在 prompt 处理
+            self.log("系统", f"🖥️ 硬件档位：{PROFILE}（{PROFILE_REASON}）。本地大脑走 CPU，"
+                             "首条要等一阵（prompt 处理慢）；嫌慢可在设置里切云端，"
+                             "或换更小的量化（Q4_0/Q3_K_M）。")
         if migrated: self.log("系统", "🔧 已迁移/升级 JSON。")
         if cleaned: self.log("系统", "🧽 已净化脏数据。")
         if os.path.exists(CLOUD_DB): self.log("系统", f"🗄️ SQL 已就绪（{os.path.getsize(CLOUD_DB)//1024}KB）。")
@@ -2563,7 +2683,7 @@ class AI_Agent:
                      "不要做单位换算，也不要补资料里没有的历史数据；"
                      "问天气就报温度，问新闻就给标题，资料里有几条就给几条，"
                      "不要评价这些事重不重要；末尾带上资料里的一条链接当来源。")
-        return base + extra + (
+        tail = (
             "\n【本地约束】只回一到两句，"
             f"{self.REPLY_MIN}到{self.REPLY_MAX}个字；不要问「有什么可以帮您」；"
             "不要以提问结尾；不列步骤；称呼对方「星」；"
@@ -2574,7 +2694,14 @@ class AI_Agent:
             "被问记得什么，从记忆里挑一条说出来，不要只说「记不清」；"
             "被问「有什么推荐」又没有资料时，说点方向（出去走走、看点短的、听点安静的），"
             "别编具体书名、歌名、作品名；"
-            "不要用问句结尾。"
+            "不要用问句结尾。")
+        if COMPACT_SYSTEM:
+            # 低配/移动端：上下文只有 2048，system 必须短；示例整块省掉，只留最短口径
+            return base + extra + (
+                "\n【本地约束】只回一到两句，5到40个字；不用客服腔；不列步骤；称呼「星」；"
+                "被问「你是谁」只答「我是 Aster（星 AI）」；记忆里没有的事不编，记不清就说记不清；"
+                "不以提问结尾。")
+        return base + extra + tail + (
             "\n【语气示例】只学语气和长度，不要照抄："
             "「晚安」→「晚安，星。好梦。」；"
             "「今天有点累」→「累了就歇会儿，我在这儿。」；"
@@ -4570,7 +4697,7 @@ class AI_Agent:
                     self.log("AI", said)
                     self._push_history(text, said)
                     self.finish_process(); return
-            rd = self._recent_pairs(2)
+            rd = self._recent_pairs(1 if COMPACT_SYSTEM else 2)
             rd_text = "\n".join(f"用户: {d.get('user','')}\nAI: {d.get('ai','')}" for d in rd)
             # 上一轮问的是天气，这一轮只说「再看看玉溪市的」：把意图接上
             mod_text = self._followup_text(text)
