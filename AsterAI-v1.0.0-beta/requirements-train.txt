@@ -1,7 +1,0 @@
-unsloth
-datasets
-trl
-transformers
-peft
-accelerate
-bitsandbytes
