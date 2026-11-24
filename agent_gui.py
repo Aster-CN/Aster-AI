@@ -2018,7 +2018,9 @@ class AI_Agent:
             self.local_ready = False
             self.soul["local_ready"] = False
             self.log("系统", "⚠️ " + (st.get("message") or "本地大脑缺失"))
-        self.log("系统", f"🌟 Aster AI v{APP_VERSION} 已启动（后端: {self.soul.get('active_backend')}，本地: {'✅' if self.soul.get('local_ready') else '⏳'}）。")
+        _mode_note = {"local": "", "cloud": "，大脑: 云端降级",
+                      "none": "，大脑: 未安装", "debug": "，大脑: 调试豁免"}.get(st.get("mode"), "")
+        self.log("系统", f"🌟 Aster AI v{APP_VERSION} 已启动（后端: {self.soul.get('active_backend')}，本地: {'✅' if self.soul.get('local_ready') else '⏳'}{_mode_note}）。")
         if migrated: self.log("系统", "🔧 已迁移/升级 JSON。")
         if cleaned: self.log("系统", "🧽 已净化脏数据。")
         if os.path.exists(CLOUD_DB): self.log("系统", f"🗄️ SQL 已就绪（{os.path.getsize(CLOUD_DB)//1024}KB）。")
@@ -3507,8 +3509,10 @@ class AI_Agent:
             threading.Thread(target=self._ensure_local, daemon=True).start()
         elif self.soul.get("local_ready", False):
             self.log("系统", "🖥️ 本地稳定版就绪，可切换。")
-        else:
+        elif cloud_configured(self.soul):
             self.log("系统", "🖥️ 本地未生成，仅云端可用。")
+        else:
+            self.log("系统", "🖥️ 本地未生成，云端也没配置：请 /导入大脑 或到设置里填云端 API。")
 
     def restart_btn(self):
         self.log("系统", "🔄 正在启动引擎..."); self._input_state(False)
