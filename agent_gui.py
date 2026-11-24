@@ -78,6 +78,75 @@ else:
         ENGINE_DIR = os.path.join(APP_DIR, "engine")
 EMBEDDED_MODEL_NAME = "aster-3b-v1.0.0"
 _EMBEDDED = {"proc": None, "port": None, "model": None}
+# 线下导入的大脑：灵魂里记住路径，下次启动直接生效（不用改环境变量）
+_MODEL_OVERRIDE = {"path": None}
+
+
+def apply_brain_paths(soul=None):
+    r"""把灵魂里记的「线下导入的大脑」应用到全局路径，返回要记的日志行。
+
+    优先级：ASTER_ENGINE_DIR（环境变量，最高）> soul["engine_dir"] > 默认布局。
+    soul["model_path"] 可以单独指定 gguf（引擎目录只放 llama-server 的情况）。
+    """
+    global ENGINE_DIR
+    if not isinstance(soul, dict):
+        try:
+            with open(SOUL_JSON, encoding="utf-8") as f:
+                soul = json.load(f)
+        except Exception:
+            soul = {}
+    notes = []
+    env_engine = (os.environ.get("ASTER_ENGINE_DIR") or "").strip()
+    ed = (soul.get("engine_dir") or "").strip()
+    if env_engine and os.path.isdir(env_engine):
+        ENGINE_DIR = os.path.abspath(env_engine)
+        notes.append("🔌 引擎目录（环境变量）：" + ENGINE_DIR)
+    elif ed and os.path.isdir(ed):
+        ENGINE_DIR = os.path.abspath(ed)
+        notes.append("🔌 引擎目录（灵魂记忆）：" + ENGINE_DIR)
+    mp = (soul.get("model_path") or "").strip()
+    _MODEL_OVERRIDE["path"] = os.path.abspath(mp) if (mp and os.path.isfile(mp)) else None
+    if _MODEL_OVERRIDE["path"]:
+        notes.append("🧩 模型文件（灵魂记忆）：" + _MODEL_OVERRIDE["path"])
+    return notes
+
+
+def import_brain(path, soul=None):
+    r"""线下导入本地大脑：接受「引擎目录」或「.gguf 文件」路径。
+
+    引擎目录：须含 llama-server(.exe)，models\ 下有 ≥512 MB 的 .gguf。
+    单个 gguf：写 soul["model_path"]；若同目录已有引擎程序，则顺手指好引擎目录。
+    返回 (ok, message)。
+    """
+    p = os.path.abspath((path or "").strip().strip('"'))
+    if not os.path.exists(p):
+        return False, "路径不存在：" + p
+    if os.path.isfile(p):
+        if not p.lower().endswith(".gguf"):
+            return False, "这里要的是引擎目录或 .gguf 文件"
+        if os.path.getsize(p) < BRAIN_MIN_BYTES:
+            return False, "这个 gguf 太小（%.1f MB），不像完整模型" % (os.path.getsize(p) / 1048576.0)
+        if isinstance(soul, dict):
+            soul["model_path"] = p
+        return True, "已记住模型文件：" + p + "（重启后生效；引擎程序需在 engine_dir 或 ASTER_ENGINE_DIR 里）"
+    # 目录
+    has_server = any(os.path.exists(os.path.join(p, n)) for n in ("llama-server.exe", "llama-server"))
+    models = os.path.join(p, "models")
+    ggufs = []
+    if os.path.isdir(models):
+        ggufs = [os.path.join(models, f) for f in sorted(os.listdir(models)) if f.lower().endswith(".gguf")]
+    if not has_server:
+        return False, "这个目录里没有 llama-server(.exe)，不是引擎目录；也可以直接给一个 .gguf 路径"
+    if not ggufs:
+        return False, "引擎目录里没有 models\\*.gguf"
+    big = [g for g in ggufs if os.path.getsize(g) >= BRAIN_MIN_BYTES]
+    if not big:
+        return False, "models 里的 gguf 都太小（%.1f MB）" % (max(os.path.getsize(g) for g in ggufs) / 1048576.0)
+    if isinstance(soul, dict):
+        soul["engine_dir"] = p
+        prefer = os.path.join(models, EMBEDDED_MODEL_NAME + ".q4_K_M.gguf")
+        soul["model_path"] = prefer if os.path.exists(prefer) else big[0]
+    return True, "已记住引擎目录：%s（模型 %s）" % (p, os.path.basename(big[0]))
 
 
 BRAIN_RULES = (
@@ -101,7 +170,9 @@ def embedded_server_path():
 
 
 def embedded_model_path():
-    r"""优先 engine\models 下的 Aster 3B，其次任意 .gguf。"""
+    r"""优先灵魂里导入的 gguf，其次 engine\models 下的 Aster 3B，再次任意 .gguf。"""
+    if _MODEL_OVERRIDE["path"] and os.path.exists(_MODEL_OVERRIDE["path"]):
+        return _MODEL_OVERRIDE["path"]
     d = os.path.join(ENGINE_DIR, "models")
     if not os.path.isdir(d):
         return None
@@ -197,13 +268,18 @@ def cloud_configured(soul=None):
 
 
 def require_brain(strict=False):
-    r"""121-BM 的强约束：骨架没有本地大脑时，**只有在用户配好云端 API 时才允许降级**。
+    r"""121-BM 的强约束：本地大脑优先，但**绝不因为缺脑就把应用变成死代码**。
 
-    - 有本地大脑：mode=local（完整的 121-BM）。
-    - 没本地大脑但有云端 key：mode=cloud，允许启动，界面与日志都标注「非完整 121-BM」。
-    - 两者都没有：mode=none，strict=True 抛 SystemExit(2)，否则返回带 message 的状态。
-    - ASTER_ALLOW_NO_BRAIN=1 只给界面调试与单元测试留后门，mode=debug。
+    三种运行态：
+    - `local`：有本地大脑（完整 121-BM）。
+    - `cloud`：没本地大脑，但用户配了云端 API（base_url+model+api_key）→ 降级运行并标注。
+    - `none`：两者都没有 → 仍然允许进界面（本体可启动），只是不能对话；
+      界面里可用 `/导入大脑 <目录或gguf>` 线下导入，或去设置里填云端 key。
+
+    `strict=True` 且环境变量 `ASTER_STRICT_121BM=1` 时才抛 SystemExit(2)（给 CI/打包自检用）。
+    `ASTER_ALLOW_NO_BRAIN=1` 仍保留为调试后门（`mode=debug`）。
     """
+    apply_brain_paths()
     st = brain_status()
     st["waived"] = False
     st["cloud"] = cloud_configured()
@@ -220,14 +296,14 @@ def require_brain(strict=False):
         st["message"] = ("本地大脑不可用，已降级到云端后端（这不是完整的 121-BM）：\n- " + detail)
         return st
     st["mode"] = "none"
-    msg = ("121-BM 缺少本地大脑，也没有可用的云端 API，无法启动：\n- " + detail
-           + "\n\n两条路任选其一：\n"
-             "1) 把 engine\\（llama-server + models\\*.gguf）放回来，恢复本地大脑；\n"
-             "2) 在设置里填云端 base_url / model / api_key，以云端模式启动。")
-    if strict:
-        print(msg, file=sys.stderr)
+    st["message"] = (
+        "还没有本地大脑，也没有配置云端 API。界面可以正常打开，但暂时不能对话：\n- " + detail
+        + "\n\n两条路任选其一：\n"
+          "1) 线下导入本地大脑：/导入大脑 <引擎目录或 .gguf 路径>（导入后重启生效）；\n"
+          "2) 设置 → 云端：填 base_url / model / api_key，以云端模式运行。")
+    if strict and os.environ.get("ASTER_STRICT_121BM") == "1":
+        print(st["message"], file=sys.stderr)
         raise SystemExit(2)
-    st["message"] = msg
     return st
 
 
@@ -1890,6 +1966,8 @@ class AI_Agent:
         init_cloud_db()
         migrated = self._migrate()
         cleaned = self._clean_memory()
+        # 线下导入的大脑：灵魂里记了路径就用它（环境变量优先），再往下才是默认布局
+        self._brain_path_notes = apply_brain_paths(self.soul)
 
         self.is_processing = False
         self._debug_on = True
@@ -1908,6 +1986,8 @@ class AI_Agent:
 
         threading.Thread(target=time_daemon, daemon=True).start()
         self.log("系统", "🧠 本地大脑：" + brain_label(self.soul.get("local_base_model"), self.soul.get("brain_label")))
+        for _note in getattr(self, "_brain_path_notes", []) or []:
+            self.log("系统", _note)
         self.log("系统", f"⚙️ 内嵌引擎：{'已内置（' + os.path.basename(engine_cwd()) + '）' if embedded_ready() else '未找到 engine 目录，回退 ollama'}")
         st = require_brain(strict=False)
         self.brain_status = st
@@ -1935,7 +2015,9 @@ class AI_Agent:
             self.log("系统", "⚠️ 121-BM 不完整：本次以云端后端运行，灵魂与记忆照常读写；装回本地大脑后会自动切回。")
             save_json(SOUL_JSON, self.soul)
         else:
-            self.log("系统", "❌ " + (st.get("message") or "121-BM 不完整"))
+            self.local_ready = False
+            self.soul["local_ready"] = False
+            self.log("系统", "⚠️ " + (st.get("message") or "本地大脑缺失"))
         self.log("系统", f"🌟 Aster AI v{APP_VERSION} 已启动（后端: {self.soul.get('active_backend')}，本地: {'✅' if self.soul.get('local_ready') else '⏳'}）。")
         if migrated: self.log("系统", "🔧 已迁移/升级 JSON。")
         if cleaned: self.log("系统", "🧽 已净化脏数据。")
@@ -3738,6 +3820,9 @@ class AI_Agent:
 
     def _do_chat(self, prompt, system=None):
         active = self.soul.get("active_backend", "cloud")
+        if not self.soul.get("local_ready") and not cloud_configured(self.soul):
+            return ("我还没装上本地大脑，也还没连上云端，所以这会儿答不了。\n"
+                    "可以 /导入大脑：<引擎目录 或 .gguf 路径>，或去设置里填云端 API。"), "none"
         if active == "hybrid":
             ans, used = self._hybrid_chat(prompt, system)
             return self._finalize_reply(ans), used
@@ -5296,6 +5381,13 @@ class AI_Agent:
                      + "｜模型 " + (fp.get("model") or "—") + "（" + str(size_mb) + " MB）"
                      + "｜引擎 " + (os.path.basename(st.get("server") or "—"))
                      + "｜目录 " + str(st["engine_dir"]))
+        elif main in ("/导入大脑", "/导入模型"):
+            ok, msg = import_brain(arg, self.soul)
+            if ok:
+                save_json(SOUL_JSON, self.soul)
+                self.log("系统", "🧩 " + msg + "\n（重启 AsterAI 后由主体自己拉起本地大脑）")
+            else:
+                self.log("系统", "⚠️ 导入失败：" + msg + "\n用法：/导入大脑：D:\\path\\engine  或  /导入大脑：D:\\path\\model.gguf")
         elif main == "/mods":
             self.open_mod_panel()
         elif main in self.soul.get("custom_commands", {}):
@@ -5311,14 +5403,7 @@ class AI_Agent:
 
 if __name__ == "__main__":
     _enable_dpi()
+    # 死代码原则：缺脑也让本体启动（界面可用、可线下导入大脑、也可切云端）；
+    # 只有设 ASTER_STRICT_121BM=1 时 require_brain 才抛 SystemExit(2)。
     _st = require_brain(strict=False)
-    if not _st["ok"] and not _st.get("waived") and _st.get("mode") != "cloud":
-        try:
-            _r = tk.Tk(); _r.withdraw()
-            messagebox.showerror("AsterAI 无法启动", _st.get("message", "121-BM 不完整")
-                                 + "\n只想打开界面调试：设 ASTER_ALLOW_NO_BRAIN=1。")
-            _r.destroy()
-        except Exception:
-            pass
-        raise SystemExit(2)
     root = tk.Tk(); app = AI_Agent(root); root.mainloop()

@@ -151,16 +151,19 @@ class CloudFallbackTest(unittest.TestCase):
             self.assertEqual(st["mode"], "cloud")
             self.assertIn("降级", st["message"])
 
-    def test_missing_brain_without_cloud_key_still_exits(self):
+    def test_missing_brain_without_cloud_key_is_permissive(self):
+        # 死代码原则：缺脑且无云 key 也允许启动本体（mode=none），只在 ASTER_STRICT_121BM=1 时才拦
         with _Tmp() as root:
             soul = self._soul(root, with_key=False)
             with mock.patch.object(core, "ENGINE_DIR", root), \
                     mock.patch.object(core, "SOUL_JSON", soul), \
                     mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("ASTER_ALLOW_NO_BRAIN", None)
-                with self.assertRaises(SystemExit) as cm:
-                    core.require_brain(strict=True)
-            self.assertEqual(cm.exception.code, 2)
+                os.environ.pop("ASTER_STRICT_121BM", None)
+                st = core.require_brain(strict=True)
+            self.assertFalse(st["ok"])
+            self.assertEqual(st["mode"], "none")
+            self.assertIn("导入大脑", st["message"])
 
     def test_mode_is_local_when_brain_present(self):
         with _Tmp() as root:
@@ -181,14 +184,14 @@ class RequireBrainTest(unittest.TestCase):
             self.assertTrue(st["ok"])
             self.assertFalse(st["waived"])
 
-    def test_missing_brain_exits_in_strict_mode(self):
+    def test_missing_brain_exits_only_when_strict_env_set(self):
         with _Tmp() as root:
             soul = os.path.join(root, "soul.json")
             with open(soul, "w", encoding="utf-8") as f:
                 json.dump({"backends": {"cloud": {"base_url": "", "model": "", "api_key": ""}}}, f)
             with mock.patch.object(core, "ENGINE_DIR", root), \
                     mock.patch.object(core, "SOUL_JSON", soul), \
-                    mock.patch.dict(os.environ, {}, clear=False):
+                    mock.patch.dict(os.environ, {"ASTER_STRICT_121BM": "1"}, clear=False):
                 os.environ.pop("ASTER_ALLOW_NO_BRAIN", None)
                 with self.assertRaises(SystemExit) as cm:
                     core.require_brain(strict=True)
