@@ -122,7 +122,9 @@ class PermissiveStartupTest(unittest.TestCase):
         empty = os.path.join(os.getcwd(), ".testtmp", "empty_" + os.urandom(4).hex())
         os.makedirs(empty, exist_ok=True)
         self.addCleanup(lambda: __import__("shutil").rmtree(empty, ignore_errors=True))
-        with mock.patch.dict(os.environ, {"ASTER_ENGINE_DIR": empty}, clear=False):
+        no_soul = os.path.join(empty, "no-such-soul.json")     # 别读本机真实 soul（可能配了云端）
+        with mock.patch.dict(os.environ, {"ASTER_ENGINE_DIR": empty}, clear=False), \
+                mock.patch.object(core, "SOUL_JSON", no_soul):
             os.environ.pop("ASTER_ALLOW_NO_BRAIN", None)
             os.environ.pop("ASTER_STRICT_121BM", None)
             st = core.require_brain(strict=False)
@@ -134,7 +136,9 @@ class PermissiveStartupTest(unittest.TestCase):
         empty = os.path.join(os.getcwd(), ".testtmp", "empty2_" + os.urandom(4).hex())
         os.makedirs(empty, exist_ok=True)
         self.addCleanup(lambda: __import__("shutil").rmtree(empty, ignore_errors=True))
-        with mock.patch.dict(os.environ, {"ASTER_ENGINE_DIR": empty, "ASTER_STRICT_121BM": "1"}, clear=False):
+        no_soul = os.path.join(empty, "no-such-soul.json")
+        with mock.patch.dict(os.environ, {"ASTER_ENGINE_DIR": empty, "ASTER_STRICT_121BM": "1"}, clear=False), \
+                mock.patch.object(core, "SOUL_JSON", no_soul):
             os.environ.pop("ASTER_ALLOW_NO_BRAIN", None)
             with self.assertRaises(SystemExit) as cm:
                 core.require_brain(strict=True)

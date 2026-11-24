@@ -137,7 +137,10 @@ class CloudFallbackTest(unittest.TestCase):
             self.assertFalse(core.cloud_configured({"backends": {"cloud": {
                 "base_url": "u", "model": "m", "api_key": ""}}}))
             self.assertFalse(core.cloud_configured({}))
-            self.assertFalse(core.cloud_configured(None))  # 读不到 SOUL_JSON 时也算不可用
+            # 读不到 SOUL_JSON 时也算不可用（不能受本机真实 soul 影响）
+            missing = os.path.join(root, "no-such-soul.json")
+            with mock.patch.object(core, "SOUL_JSON", missing):
+                self.assertFalse(core.cloud_configured(None))
 
     def test_missing_brain_with_cloud_key_degrades_instead_of_exiting(self):
         with _Tmp() as root:

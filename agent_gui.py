@@ -171,8 +171,10 @@ def embedded_server_path():
 
 def embedded_model_path():
     r"""优先灵魂里导入的 gguf，其次 engine\models 下的 Aster 3B，再次任意 .gguf。"""
-    if _MODEL_OVERRIDE["path"] and os.path.exists(_MODEL_OVERRIDE["path"]):
-        return _MODEL_OVERRIDE["path"]
+    ov = _MODEL_OVERRIDE or {}      # 可能被外部置空（测试/旧宿主），不能假定是 dict
+    path = ov.get("path") if isinstance(ov, dict) else None
+    if path and os.path.exists(path):
+        return path
     d = os.path.join(ENGINE_DIR, "models")
     if not os.path.isdir(d):
         return None

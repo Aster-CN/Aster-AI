@@ -43,17 +43,36 @@ class TestPureHelpers(unittest.TestCase):
 
 @unittest.skipUnless(HAS_ENGINE, "仓库未带 engine/ 目录（只做开发机验证）")
 class TestEngineFiles(unittest.TestCase):
+    """不假设具体文件名/布局：运行区可能是 Qwen2.5 3B，也可能是自举出来的 3.5B。"""
+
+    def setUp(self):
+        # 别的测试可能改过这几个模块级变量（apply_brain_paths 会），这里恢复默认
+        self._eng = core.ENGINE_DIR
+        self._override = getattr(core, "_MODEL_OVERRIDE", None)
+        core.ENGINE_DIR = os.path.join(core.APP_DIR, "engine")
+        if hasattr(core, "_MODEL_OVERRIDE"):
+            core._MODEL_OVERRIDE = None
+
+    def tearDown(self):
+        core.ENGINE_DIR = self._eng
+        if hasattr(core, "_MODEL_OVERRIDE"):
+            core._MODEL_OVERRIDE = self._override
+
     def test_paths_exist(self):
-        self.assertTrue(core.embedded_server_path().endswith(".exe"))
-        self.assertTrue(core.embedded_model_path().lower().endswith(".gguf"))
+        srv, mdl = core.embedded_server_path(), core.embedded_model_path()
+        self.assertTrue(srv.lower().endswith(".exe"))
+        self.assertTrue(mdl.lower().endswith(".gguf"))
+        self.assertTrue(os.path.exists(srv), srv)
+        self.assertTrue(os.path.exists(mdl), mdl)
 
-    def test_model_prefers_aster(self):
-        self.assertIn("aster-3b-v1.0.0", core.embedded_model_path())
+    def test_model_is_an_aster_brain(self):
+        name = os.path.basename(core.embedded_model_path()).lower()
+        self.assertIn("aster", name)
 
-    def test_engine_cwd_prefers_cuda(self):
+    def test_engine_cwd_is_usable(self):
         cwd = core.engine_cwd()
-        self.assertTrue(os.path.isdir(cwd))
-        self.assertTrue(cwd.endswith("cuda_v13") or cwd.endswith("cuda_v12"))
+        self.assertTrue(os.path.isdir(cwd), cwd)
+        self.assertTrue(os.path.abspath(cwd).startswith(os.path.abspath(core.ENGINE_DIR)), cwd)
 
 
 if __name__ == "__main__":

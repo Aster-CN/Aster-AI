@@ -55,6 +55,12 @@ def main():
         os.environ["ASTER_ENGINE_DIR"] = os.path.abspath(args.engine)
     import agent_gui as core  # noqa: E402  （必须在设好环境变量之后导入）
 
+    # 让报告看到「应用真正会加载的那个大脑」：soul 里的 engine_dir / model_path
+    try:
+        core.apply_brain_paths(core.load_json(core.SOUL_JSON, {}) or {})
+    except Exception as e:
+        print("（跳过 soul 大脑路径：%s）" % e)
+
     st = core.brain_status()
     out = []
     out.append("121-BM 嵌合报告")
