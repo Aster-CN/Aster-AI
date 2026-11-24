@@ -1540,6 +1540,30 @@ class ModContext:
         except Exception:
             pass
 
+    def api(self, mid, action, timeout=5, **kwargs):
+        """调用一个 MOD 的 ``api_<action>``，返回它的结果（主体自己的调用口）。
+
+        与 ``ModContext.ask_mod`` 是同一条通道：没装 / 没启用 / 没接口一律抛
+        ``ModError``，由调用方决定兜底——主体不重复实现 MOD 的逻辑。
+        """
+        records = getattr(self, "records", None) or {}
+        rec = records.get(str(mid))
+        if not rec:
+            raise ModError(f"MOD {mid} 未加载")
+        try:
+            enabled = bool(self.is_enabled(mid))
+        except Exception:
+            enabled = True
+        if not enabled:
+            raise ModError(f"MOD {mid} 未启用")
+        fn = getattr(rec.get("module"), "api_" + str(action), None)
+        if not callable(fn):
+            raise ModError(f"MOD {mid} 没有提供 {action}")
+        res = self._call(mid, fn, rec.get("ctx"), timeout=timeout, **kwargs)
+        if res is None:
+            raise ModError(f"MOD {mid} 的 {action} 没返回结果")
+        return res
+
     def ask_mod(self, mid, action, timeout=10, **kwargs):
         """向另一个已启用的 MOD 要一个能力：对方实现 ``api_<action>(ctx, **kwargs)``。
 
@@ -1550,6 +1574,10 @@ class ModContext:
         if not callable(getter):
             raise ModError("主体不支持 MOD 间调用")
         mgr = getter()
+        api = getattr(mgr, "api", None)
+        if callable(api):
+            return api(mid, action, timeout=timeout, **kwargs)
+        # 兼容旧宿主：没有统一调用口时，退回逐个字段取
         records = getattr(mgr, "records", None) or {}
         rec = records.get(str(mid))
         if not rec:
@@ -2682,53 +2710,33 @@ class AI_Agent:
         return bool(self.soul.get("local_ready")) and bool(
             c.get("base_url") and c.get("model") and c.get("api_key"))
 
-    # ---- 语言兼容（P 线）：中文、英文优先，其余语言按同一套规则扩展 ----
-    LANG_NAMES = {"zh": "中文", "en": "English"}
+    # ---- 语言兼容：逻辑全在 mods/lang，主体只走统一调用口 ----
+    LANG_MOD = "lang"
 
-    @staticmethod
-    def _detect_lang(text):
-        """判断这句话用的是什么语言：zh / en / ""（不确定）。
+    def _lang_api(self, action, **kwargs):
+        """调用语言 mod；mod 没装/没启用时返回 None，主体按默认（中文）处理，不复制它的逻辑。"""
+        try:
+            res = self.mods.api(self.LANG_MOD, action, **kwargs)
+        except Exception as e:
+            file_log("语言", f"lang mod 不可用（{e}），按默认处理")
+            return None
+        return res if isinstance(res, dict) else None
 
-        只认中英两种「够有把握」的情形：短句、表情、数字一律返回空，
-        不做猜测——猜错的代价是整句话答成另一种语言。
-        """
-        t = text or ""
-        # 只喊名字（Aster）不算「说英文」：应一声仍用默认语言
-        if re.fullmatch(r"(?i)\s*aster\s*", t):
+    def _detect_lang(self, text):
+        res = self._lang_api("detect", text=text or "")
+        return (res or {}).get("code", "") or ""
+
+    def _lang_directive(self, lang):
+        if not lang:
             return ""
-        # 名字混在中文里（「你好，Aster」）不能把整句判成英文
-        t = re.sub(r"(?i)\baster\b", " ", t)
-        cjk = len(re.findall(r"[\u4e00-\u9fff]", t))
-        latin = len(re.findall(r"[A-Za-z]", t))
-        if cjk >= 2 and cjk >= latin:
-            return "zh"
-        if latin >= 3 and latin > cjk * 2:
-            return "en"
-        return ""
+        res = self._lang_api("directive", lang=lang)
+        return (res or {}).get("text", "") or ""
 
-    @classmethod
-    def _lang_directive(cls, lang):
-        """给 system 追加的语言要求；中文是默认，不用多说。"""
-        if lang == "en":
-            return ("【语言】用户这句话是英文：请用英文回答（English，1~2 short sentences），"
-                    "保持同样的陪伴语气，不要用客服腔。")
-        if lang == "zh":
-            return ""
-        return ""
-
-    @classmethod
-    def _reply_lang_ok(cls, reply, lang):
-        """回答的语言对不对：英文必须基本没有汉字，中文必须有汉字。"""
-        t = reply or ""
+    def _reply_lang_ok(self, reply, lang):
         if not lang:
             return True
-        cjk = len(re.findall(r"[\u4e00-\u9fff]", t))
-        latin = len(re.findall(r"[A-Za-z]", t))
-        if lang == "en":
-            return latin >= 3 and cjk <= max(2, latin // 3)
-        if lang == "zh":
-            return cjk >= 2
-        return True
+        res = self._lang_api("check", reply=reply or "", lang=lang)
+        return bool((res or {}).get("ok", True))
 
     def _local_system(self, system=None, lang=None):
         """本地小模型天生爱当客服，调用时额外压风格约束，再给几个短例子锚住语气。"""
