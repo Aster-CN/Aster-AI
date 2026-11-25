@@ -6,6 +6,9 @@
 
 ### 变化
 
+- **数据目录不再被备份文件弄脏**：`save_json()` 的上一版备份从 `<HOME>\x.json.bak` 改到 `<HOME>\_backups\auto\x.json.bak`（`backup_path()`），根目录只留活文件；损坏文件的证据也落在同一目录。老位置 `<HOME>\x.json.bak` 仍然优先兼容读取，升级不丢人格。`aster_cloud.db` 的备份同样归位。
+- **只读目录降级运行**：数据目录不可写（便携版放 `Program Files`、只读 U 盘、受管机）时，`save_json()` 不再抛 `PermissionError: …aster_soul.json.tmp` 把整个应用崩掉；改为记一次「只读模式」日志、返回 `False`，界面与对话照常。
+- **单实例锁**：同一 `HOME` 只允许一个 Aster（Windows 命名互斥量 + 路径 MD5，进程退出自动释放）。第二个实例弹提示后退出，不再出现「两个大脑抢显存」；调试需多开时设 `ASTER_ALLOW_MULTI=1`。
 - **便携版（不做安装包）**：`tools/make_portable.py` 生成「一个目录点开就能用」的发布形态（`app/` + `engine/` + `data/` + `启动.bat`）；第一次启动由 `ensure_home_files()` 自动补齐灵魂、记忆与 SQL 记忆库，随后预热本地大脑。见 `docs/PORTABLE.md`。
 - **路径可搬移**：soul 里的 `model_path` / `engine_dir` / `brain.engine_dir` 改存**相对 HOME_DIR** 的写法；`apply_brain_paths()` 按「环境变量 → soul → data\engine → app\engine」解析，记的模型找不到时先按 `brain.model` 名字找回并在日志里点明，不再静默退回旧底座。一次性迁移用 `tools/migrate_relative.py`（默认预演，`--apply` 才写，写前备份）。`tools/verify_runtime.py` 新增「[便携]」检查。
 - **旧底座改名**：Qwen2.5 3B 统一叫 `aster-3b-qwen25-legacy.q4_K_M.gguf`，`embedded_model_path()` 只在没有别的模型时才选它。

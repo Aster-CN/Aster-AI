@@ -11,6 +11,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "assets")
 
 
+def doc_path(name):
+    """文档可能在根目录，也可能被整理进 docs\\（运行区精简根目录后 AUTHORS 在 docs 里）。"""
+    for d in (ROOT, os.path.join(ROOT, "docs")):
+        p = os.path.join(d, name)
+        if os.path.exists(p):
+            return p
+    return os.path.join(ROOT, name)
+
+
 def png_info(path):
     """不依赖 Pillow：直接读 PNG 的 IHDR，拿宽高和颜色类型。"""
     with open(path, "rb") as f:
@@ -45,11 +54,11 @@ class AssetFilesTest(unittest.TestCase):
         self.assertGreaterEqual(count, 5, "至少 5 个尺寸，任务栏/资源管理器才不糊")
 
     def test_readme_and_authors_show_the_marks(self):
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+        with open(doc_path("README.md"), encoding="utf-8") as f:
             readme = f.read()
         self.assertIn("assets/AsterAI.png", readme)
         self.assertIn("assets/Aster-ded-transparent.png", readme)
-        with open(os.path.join(ROOT, "AUTHORS.md"), encoding="utf-8") as f:
+        with open(doc_path("AUTHORS.md"), encoding="utf-8") as f:
             authors = f.read()
         self.assertIn("assets/AsterAI-transparent.png", authors)
         self.assertIn("assets/Aster-ded-transparent.png", authors)

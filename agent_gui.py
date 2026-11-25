@@ -33,6 +33,38 @@ def _logs_dir():
         return HOME_DIR
 
 
+def _backup_dir():
+    """上一版备份统一放 <HOME>\\_backups\\auto，根目录只留活文件；建不出来就退回 HOME。"""
+    d = os.path.join(HOME_DIR, "_backups", "auto")
+    try:
+        os.makedirs(d, exist_ok=True)
+        return d
+    except OSError:
+        return HOME_DIR
+
+
+def backup_path(fp):
+    """给某个活文件算出备份落点：<HOME>\\_backups\\auto\\<名字>.bak。"""
+    try:
+        return os.path.join(_backup_dir(), os.path.basename(fp) + ".bak")
+    except OSError:
+        return fp + ".bak"
+
+
+READ_ONLY = []          # 目录不可写时的原因（只记一次，避免刷屏）
+
+
+def _readonly_note(fp, err):
+    """数据目录写不进去时降级为只读运行：记一条日志，不抛异常、不闪退。"""
+    if READ_ONLY:
+        return
+    READ_ONLY.append("%s (%s)" % (fp, err))
+    try:
+        file_log("只读模式", "数据目录不可写，已降级为只读运行：%s (%s)" % (fp, err))
+    except Exception:
+        pass
+
+
 LOG_PATH = os.path.join(_logs_dir(), "agent.log")
 TRAIN_JSONL = os.path.join(HOME_DIR, "training_data.jsonl")
 LOG_MAX_LINES = 4000
@@ -1194,7 +1226,7 @@ def ensure_home_files():
 def init_cloud_db():
     try:
         if os.path.exists(CLOUD_DB):
-            try: shutil.copy(CLOUD_DB, CLOUD_DB + ".bak")
+            try: shutil.copy(CLOUD_DB, backup_path(CLOUD_DB))
             except: pass
         conn = sqlite3.connect(CLOUD_DB, timeout=5)
         conn.executescript("""
@@ -1261,26 +1293,39 @@ def load_json(fp, default):
     try:
         return _read(fp)
     except Exception:
-        # 坏了先留证据，再尝试 .bak，最后才回默认——绝不静默覆盖灵魂文件
-        try: shutil.copy2(fp, fp + ".corrupt")
+        # 坏了先留证据，再尝试备份，最后才回默认——绝不静默覆盖灵魂文件
+        try: shutil.copy2(fp, backup_path(fp).replace(".bak", ".corrupt"))
         except Exception: pass
-        if os.path.exists(fp + ".bak"):
-            try: return _read(fp + ".bak")
-            except Exception: pass
+        for cand in (backup_path(fp), fp + ".bak"):   # 先新位置，再兼容旧位置
+            if os.path.exists(cand):
+                try: return _read(cand)
+                except Exception: pass
         return _clone(default)
 
 def save_json(fp, data):
-    """原子写：先写 .tmp 再替换，并把上一版留成 .bak（崩在写一半也不会毁掉人格）。"""
+    """原子写：先写 .tmp 再替换，上一版备份到 _backups\\auto\\（崩在写一半不会毁人格）。
+
+    数据目录只读（便携版放 Program Files、只读 U 盘、受管机）时不抛异常，
+    改为降级只读运行：记一次日志、返回 False，其余功能照跑。
+    """
     tmp = fp + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=4)
-        f.flush()
-        try: os.fsync(f.fileno())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=4)
+            f.flush()
+            try: os.fsync(f.fileno())
+            except Exception: pass
+        if os.path.exists(fp):
+            try: shutil.copy2(fp, backup_path(fp))
+            except Exception: pass
+        os.replace(tmp, fp)
+        return True
+    except OSError as e:
+        _readonly_note(fp, e)
+        try:
+            if os.path.exists(tmp): os.remove(tmp)
         except Exception: pass
-    if os.path.exists(fp):
-        try: shutil.copy2(fp, fp + ".bak")
-        except Exception: pass
-    os.replace(tmp, fp)
+        return False
 
 def check_port():
     try: return requests.get(OLLAMA_BASE, timeout=2).status_code == 200
@@ -5910,8 +5955,60 @@ class AI_Agent:
         else:
             self.log("系统", "未知指令。")
 
+_INSTANCE_LOCK = []
+
+
+def acquire_single_instance():
+    """单实例锁：同一个 home 只让一个 Aster 跑；已有实例还活着就返回 False。
+
+    用 Windows 命名互斥量（进程退出自动释放，不会留下僵尸锁）。
+    `ASTER_ALLOW_MULTI=1` 可临时放行（调试/对比时用）；非 Windows 或调用失败一律放行。
+    """
+    if os.environ.get("ASTER_ALLOW_MULTI") == "1" or os.name != "nt":
+        return True
+    try:
+        import ctypes
+        import hashlib
+        kernel32 = ctypes.windll.kernel32
+        # 注意：不能用内置 hash()（每个进程随机化，两个进程会算出不同名字）
+        digest = hashlib.md5(HOME_DIR.lower().encode("utf-8")).hexdigest()[:16]
+        name = "Local\\AsterAI_HOME_" + digest
+        handle = kernel32.CreateMutexW(None, False, name)
+        if not handle:
+            return True
+        if kernel32.GetLastError() == 183:      # ERROR_ALREADY_EXISTS
+            return False
+        _INSTANCE_LOCK.append(handle)           # 持住句柄，进程活着锁就在
+        return True
+    except Exception:
+        return True
+
+
+def release_single_instance():
+    """放掉互斥量（正常退出由系统释放；测试里要显式放，否则同名锁会残留）。"""
+    while _INSTANCE_LOCK:
+        handle = _INSTANCE_LOCK.pop()
+        try:
+            import ctypes
+            ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            pass
+
+
+def warn_already_running():
+    msg = "Aster 已经在一个窗口里跑着了。\n\n为避免两个大脑抢显存，这次不再启动。\n（要在同一台机器开第二个副本，先设 ASTER_ALLOW_MULTI=1）"
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, msg, "Aster AI", 0x40)
+    except Exception:
+        print(msg)
+
+
 if __name__ == "__main__":
     _enable_dpi()
+    if not acquire_single_instance():
+        warn_already_running()
+        raise SystemExit(0)
     # 便携版：第一次点开就把骨架的三份数据补上，之后再检查大脑
     ensure_home_files()
     # 死代码原则：缺脑也让本体启动（界面可用、可线下导入大脑、也可切云端）；
