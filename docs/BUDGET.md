@@ -34,3 +34,4 @@
 | 2026-11-25 | 决策 0002：安装包 vs 便携版（结论：只做便携版） | ￥0.5 | ￥0.10（会话估算；工具/引擎/云端 ￥0） | ￥33.70 | 写入 docs/decisions/0002-portable-vs-installer.md；未改代码 |
 | 2026-11-25 | 便携版开始菜单/卸载脚本（决策 0002 落地）+ 修 bat 编码 | ￥0.5 | ￥0.12（会话估算；工具/引擎/云端 ￥0） | ￥33.58 | 两个 bat 改 ASCII+CRLF（中文被 cmd 截断，曾报 'ershell'）；临时 APPDATA 实测 创建→1 个 lnk→目标/工作目录正确→卸载→0 个 lnk，data 未动；make_portable.py 以后每次构建自带 |
 | 2026-11-25 | 运行区目录整理方案（只出方案，未搬） | ￥0.5 | ￥0.20（会话估算） | ￥33.23 | docs/plans/2026-11-25-runtime-layout.md；清掉工作区散落 _test_out.txt；未动运行区文件 |
+| 2026-11-25 | 目录整理 v2：models/logs 独立 + 方案按用户想法重写 | ￥0.5 | ￥0.28（会话估算） | ￥32.95 | agent_gui.py 新增 _model_dirs()/_logs_dir()；PID/引擎日志进 logs\\；tests 618 例 OK；docs/plans/2026-11-25-runtime-layout.md 重写；未搬运行区文件 |
