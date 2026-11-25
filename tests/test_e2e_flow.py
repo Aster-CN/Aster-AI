@@ -38,10 +38,13 @@ class E2E(unittest.TestCase):
             raise unittest.SkipTest("no tkinter")
         cls.tmp = os.path.join(ROOT, ".testtmp", "e2e_" + uuid.uuid4().hex[:8])
         os.makedirs(cls.tmp, exist_ok=True)
+        # 不起后端：否则后台线程会在 tearDownClass 还原路径之后写回真实 soul
+        os.environ["ASTER_SKIP_BOOT"] = "1"
         cls.saved = redirect_paths(cls.tmp)
 
     @classmethod
     def tearDownClass(cls):
+        os.environ.pop("ASTER_SKIP_BOOT", None)
         for k, v in cls.saved.items():
             setattr(core, k, v)
         shutil.rmtree(cls.tmp, ignore_errors=True)

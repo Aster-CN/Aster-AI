@@ -14,6 +14,7 @@
 - 真实引擎：`python -B tools/aster_dev.py --home '<已存在的 home 副本>' --msg "..." --real --trace`。
 - 临时目录放 `.testtmp/<uuid>/` 并自己 `os.makedirs`：`tempfile.mkdtemp` 在 Windows 上会建出"仅所有者"目录，sqlite 打不开。
 - 新增行为要带测试；GUI 冒烟用 `tests/smoke_gui.py`。
+- **测试里构造 `AI_Agent` 必须先设 `ASTER_SKIP_BOOT=1`**：否则 `init_env` 后台线程会在测试还原路径之后写回真实 `aster_soul.json`（2026-11-25 真发生过一次：运行区灵魂被默认值覆盖，靠 `_backups\auto\` 救回）。
 
 ## 三、署名
 

@@ -43,3 +43,4 @@
 | 2026-11-25 | 收尾：额度新规入 AGENTS/台账 + 提交 | ￥0（沿用余额） | ￥0.05（会话估算） | ￥29.30 | AGENTS.md 〇 增加 6~8 条；本台账新增校准行与搬迁行 |
 | 2026-11-25 | 健壮性三修：备份归位 `_backups\auto`、只读目录降级、单实例锁 | ￥0.8（接续，用户 m09751） | ￥0.20（会话估算；引擎/云端 ￥0） | ￥29.10 | 新增 `tests/test_robustness.py` 8 例；两边各 626 例 OK；修复搬迁带来的 `test_icons` 路径假设；运行区已同步（重启后生效） |
 | 2026-11-25 | 运行区搬进独立大文件夹 + 桌面快捷方式改路径与图标 | ￥0（沿用接续余额，用户未另给额度） | ￥0.15（会话估算；移动/引擎 ￥0） | ￥28.95 | `D:\Aster_AI\Aster_AI-code` → `D:\AsterAI\runtime`（489 文件 / 4,742 MB）；46 个文件里的硬编码路径同步更新；桌面 lnk 指向 pythonw + agent_gui.py，图标用 assets\AsterAI.ico；顺手修 aster_dev 把日志写回根目录的 bug |
+| 2026-11-25 | 收尾：`.tmp` 清扫 + 测试不再污染真实 soul（事故修复） | ￥0（沿用接续余额） | ￥0.25（会话估算；引擎 ￥0） | ￥28.70 | 新增 `sweep_stale_tmp()` 与 `save_json` 失败即删 `.tmp`；`ASTER_SKIP_BOOT=1` 关掉测试里的后端线程（事故：E2E 测试的后台线程把运行区 soul 覆盖成默认值 `active_backend=cloud`，已从 `_backups\auto\aster_soul.json.bak` 还原，persona 374 字 / 4 个 mod / 相对模型路径全部回来）；两边 629 例 OK，运行区根目录 11 文件 0 个 `.tmp` |

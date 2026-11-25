@@ -1195,6 +1195,29 @@ def _open_path(path):
     except Exception as e:
         file_log("打开文件", f"失败: {e}")
 
+def sweep_stale_tmp():
+    r"""扫掉上次被强关留下的 `*.tmp`（原子写的半成品），别让它们堆在根目录。
+
+    只删 `<HOME>` 这一层、扩展名是 `.tmp` 的；单实例锁保证启动时没有别的实例在写。
+    """
+    gone = []
+    try:
+        names = os.listdir(HOME_DIR)
+    except OSError:
+        return gone
+    for n in names:
+        if not n.endswith(".tmp"):
+            continue
+        try:
+            os.remove(os.path.join(HOME_DIR, n))
+            gone.append(n)
+        except OSError:
+            pass
+    if gone:
+        file_log("启动清理", "清掉上次没写完的临时文件：" + "、".join(gone))
+    return gone
+
+
 def ensure_home_files():
     r"""便携版「第一次点开就能用」：缺哪份数据就补哪份，不覆盖已有的。
 
@@ -1203,6 +1226,7 @@ def ensure_home_files():
     """
     made = []
     try:
+        sweep_stale_tmp()
         if not os.path.exists(SOUL_JSON):
             soul = dict(DEFAULT_SOUL)
             soul["active_backend"] = "local"
@@ -1309,6 +1333,14 @@ def save_json(fp, data):
     改为降级只读运行：记一次日志、返回 False，其余功能照跑。
     """
     tmp = fp + ".tmp"
+
+    def _drop_tmp():
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=4)
@@ -1322,10 +1354,11 @@ def save_json(fp, data):
         return True
     except OSError as e:
         _readonly_note(fp, e)
-        try:
-            if os.path.exists(tmp): os.remove(tmp)
-        except Exception: pass
+        _drop_tmp()
         return False
+    except Exception:
+        _drop_tmp()      # 序列化失败等：别把 0 字节的半成品留在根目录
+        raise
 
 def check_port():
     try: return requests.get(OLLAMA_BASE, timeout=2).status_code == 200
@@ -2486,7 +2519,11 @@ class AI_Agent:
             self.mods.run_hook("on_start")
         self._update_status()
 
-        threading.Thread(target=self.init_env, daemon=True).start()
+        if os.environ.get("ASTER_SKIP_BOOT") == "1":
+            # 测试/离线诊断用：不起引擎、不碰后端，避免后台线程改写真实 soul
+            self.mod_log("MOD", "🧪 ASTER_SKIP_BOOT=1：跳过启动后端")
+        else:
+            threading.Thread(target=self.init_env, daemon=True).start()
 
     # ================= 界面 =================
     def _build_ui(self):

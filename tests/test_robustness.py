@@ -36,6 +36,12 @@ class BackupLocationTest(unittest.TestCase):
             p.stop()
         shutil.rmtree(self.home, ignore_errors=True)
 
+    def test_unserializable_data_leaves_no_tmp(self):
+        fp = os.path.join(self.home, "aster_soul.json")
+        with self.assertRaises(TypeError):
+            core.save_json(fp, {"x": {1, 2, 3}})     # set 不能序列化
+        self.assertEqual([n for n in os.listdir(self.home) if n.endswith(".tmp")], [])
+
     def test_backup_goes_into_backups_auto(self):
         fp = os.path.join(self.home, "aster_memory.json")
         self.assertTrue(core.save_json(fp, {"a": 1}))
@@ -93,6 +99,36 @@ class ReadOnlyHomeTest(unittest.TestCase):
         core.save_json(fp, {"a": 1})
         core.save_json(fp, {"a": 2})
         self.assertEqual(len(core.READ_ONLY), 1)
+
+
+class StaleTmpSweepTest(unittest.TestCase):
+    """被强关时会留下 *.tmp（原子写的半成品），启动时要自己扫掉。"""
+
+    def setUp(self):
+        self.home = os.path.join(os.getcwd(), ".testtmp", "robust_tmp")
+        shutil.rmtree(self.home, ignore_errors=True)
+        os.makedirs(self.home, exist_ok=True)
+        self.patch = mock.patch.object(core, "HOME_DIR", self.home)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def test_sweeps_only_tmp(self):
+        with open(os.path.join(self.home, "aster_soul.json.tmp"), "w") as f:
+            f.write("{}")
+        with open(os.path.join(self.home, "aster_soul.json"), "w") as f:
+            f.write("{}")
+        with SILENT:
+            gone = core.sweep_stale_tmp()
+        self.assertEqual(gone, ["aster_soul.json.tmp"])
+        self.assertEqual(sorted(os.listdir(self.home)), ["aster_soul.json"])
+
+    def test_missing_home_is_harmless(self):
+        with mock.patch.object(core, "HOME_DIR", os.path.join(self.home, "nope")):
+            with SILENT:
+                self.assertEqual(core.sweep_stale_tmp(), [])
 
 
 class SingleInstanceTest(unittest.TestCase):
