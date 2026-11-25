@@ -15,9 +15,15 @@ SILENT = mock.patch.object(core, "file_log", lambda *a, **k: None)
 
 
 def _touch(path, size=2048):
+    """建一个「看起来有 size 字节」的文件。
+
+    用 seek 造稀疏文件，而不是真写 600 MB 的 0 —— 之前测试真的写盘，
+    一次跑完 .testtmp 里堆了 2.4 GB，运行区被撑爆过。
+    """
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
-        f.write(b"\0" * size)
+        f.seek(max(0, size - 1))
+        f.write(b"\0")
     return path
 
 
@@ -50,11 +56,12 @@ class ApplyBrainPathsTest(unittest.TestCase):
         self.engine = os.path.join(self.base, "engine")
         os.makedirs(os.path.join(self.engine, "models"), exist_ok=True)
         _touch(os.path.join(self.engine, "llama-server.exe"))
-        _touch(os.path.join(self.engine, "models", "aster-3b-v1.0.0.q4_K_M.gguf"), 600 * 1024 * 1024)
+        _touch(os.path.join(self.engine, "models", "aster-3b-v1.0.0.q4_K_M.gguf"), 64 * 1024)
         self.patches = [
             mock.patch.object(core, "HOME_DIR", self.home),
             mock.patch.object(core, "ENGINE_DIR", self.engine),
             mock.patch.object(core, "_MODEL_OVERRIDE", {"path": None}),
+            mock.patch.object(core, "BRAIN_MIN_BYTES", 1024),   # 测试用 64 KB 假模型
             mock.patch.dict(os.environ, {"ASTER_ENGINE_DIR": ""}, clear=False),
         ]
         for p in self.patches:
@@ -94,9 +101,10 @@ class EmbeddedModelPreferenceTest(unittest.TestCase):
         base = os.path.join(os.getcwd(), ".testtmp", "portable_pick")
         models = os.path.join(base, "models")
         os.makedirs(models, exist_ok=True)
-        _touch(os.path.join(models, "aster-3b-qwen25-legacy.q4_K_M.gguf"), 600 * 1024 * 1024)
-        _touch(os.path.join(models, "aster-3b-next-beta.q4_K_M.gguf"), 600 * 1024 * 1024)
+        _touch(os.path.join(models, "aster-3b-qwen25-legacy.q4_K_M.gguf"), 64 * 1024)
+        _touch(os.path.join(models, "aster-3b-next-beta.q4_K_M.gguf"), 64 * 1024)
         with mock.patch.object(core, "ENGINE_DIR", base), \
+             mock.patch.object(core, "BRAIN_MIN_BYTES", 1024), \
              mock.patch.object(core, "_MODEL_OVERRIDE", {"path": None}):
             got = core.embedded_model_path()
         self.assertTrue(got.endswith("aster-3b-next-beta.q4_K_M.gguf"))
@@ -105,8 +113,9 @@ class EmbeddedModelPreferenceTest(unittest.TestCase):
         base = os.path.join(os.getcwd(), ".testtmp", "portable_pick2")
         models = os.path.join(base, "models")
         os.makedirs(models, exist_ok=True)
-        _touch(os.path.join(models, "aster-3b-qwen25-legacy.q4_K_M.gguf"), 600 * 1024 * 1024)
+        _touch(os.path.join(models, "aster-3b-qwen25-legacy.q4_K_M.gguf"), 64 * 1024)
         with mock.patch.object(core, "ENGINE_DIR", base), \
+             mock.patch.object(core, "BRAIN_MIN_BYTES", 1024), \
              mock.patch.object(core, "_MODEL_OVERRIDE", {"path": None}):
             got = core.embedded_model_path()
         self.assertTrue(got.endswith("qwen25-legacy.q4_K_M.gguf"))
