@@ -14,6 +14,8 @@ import subprocess
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+# 自检会 import 运行区里的 agent_gui，别因此在别人目录里留下 __pycache__
+sys.dont_write_bytecode = True
 
 
 def sha16(path):
