@@ -42,3 +42,4 @@
 | 2026-11-25 | 目录整理 v2 执行：运行区搬迁（models/logs/启动.bat）+ 根目录精简 | ￥0.5（接续） | ￥0.30（会话估算） | ￥29.35 | 两个 gguf 进 models\\、日志进 logs\\、soul 改相对路径、新增 启动.bat；两边 618 全绿；bm_report「✅ 121-BM 完整」；verify_runtime exit 0；根目录 11 文件 + 10 文件夹 |
 | 2026-11-25 | 收尾：额度新规入 AGENTS/台账 + 提交 | ￥0（沿用余额） | ￥0.05（会话估算） | ￥29.30 | AGENTS.md 〇 增加 6~8 条；本台账新增校准行与搬迁行 |
 | 2026-11-25 | 回滚到 0078307 + 运行区收进 D:\AsterAI 大文件夹（本体在根，models/mods/logs 独立） | ￥0.5（接续） | ￥0.15（会话估算，本地 ￥0） | ￥29.15 | 回滚：撤销健壮性三修/搬家/soul 保护，实机目录与桌面快捷方式一并退回；重新整理：运行区由 D:\Aster_AI\Aster_AI-code 迁至 D:\AsterAI（根 11 类 + models 3.9 GB / engine 665 MB / git-code 194 MB），文档与工具里 160 处旧路径更新；仓库 618 例、运行区 618 例全绿，verify_runtime exit 0（冒烟「我是 Aster（星 AI）。/ 晚安，星。好梦。」） |
+| 2026-11-25 | git-code 红区移回原位 `D:\Aster_AI\Aster_AI-code\git-code`（不随运行区进 D:\AsterAI） | ￥0（沿用余额） | ￥0.05（会话估算） | ￥29.10 | 272 文件 / 193.7 MB，HEAD 仍 4c49167，remote gitee 正常；AGENTS.md 路径同步更新 |
