@@ -66,8 +66,10 @@ def main():
     soul = core.load_json(core.SOUL_JSON, {}) or {}
     mem = core.load_json(core.MEMORY_JSON, {}) or {}
     persona = soul.get("persona") or mem.get("persona") or ""
+    _lb = soul.get("brain_label")       # 可能是字符串（新版）也可能是字典（早期工具写的）
+    _label = (_lb.get("name") if isinstance(_lb, dict) else str(_lb or "")) or "默认"
     print(f"  灵魂        : persona {len(persona)} 字，后端={soul.get('active_backend')}，"
-          f"label={((soul.get('brain_label') or {}).get('name')) or '默认'}")
+          f"label={_label}")
     if len(persona) < 100:
         bad.append("persona 过短")
     print(f"  本地记忆    : 对话 {len(mem.get('recent_dialogs') or [])} 条，"
