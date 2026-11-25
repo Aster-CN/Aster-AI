@@ -48,6 +48,42 @@ start "" "%PYW%" "%~dp0app\agent_gui.py"
 endlocal
 """
 
+# 开始菜单快捷方式：不写注册表、不装服务，只放一个 .lnk（卸载就是删它）。
+# 提示语用 ASCII：cmd 在 GBK 代码页下解析 UTF-8 中文会截断命令（曾出现 'ershell' is not recognized）。
+INSTALL_BAT = r"""@echo off
+chcp 65001 >nul
+setlocal
+set "ROOT=%~dp0"
+set "LNK=%APPDATA%\Microsoft\Windows\Start Menu\Programs\AsterAI DEMO.lnk"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%LNK%'); $s.TargetPath='%ROOT%启动.bat'; $s.WorkingDirectory='%ROOT%'; $s.IconLocation='%ROOT%app\assets\AsterAI.ico'; $s.Description='AsterAI portable DEMO'; $s.Save()"
+if errorlevel 1 goto fail
+echo [OK] Start Menu shortcut created: AsterAI DEMO
+echo Data stays in "%ROOT%data\". To uninstall, run 卸载.bat.
+goto end
+:fail
+echo [FAIL] Could not create the shortcut. You can drag 启动.bat to the Start Menu manually.
+:end
+pause
+"""
+
+UNINSTALL_BAT = r"""@echo off
+chcp 65001 >nul
+setlocal
+set "LNK=%APPDATA%\Microsoft\Windows\Start Menu\Programs\AsterAI DEMO.lnk"
+if not exist "%LNK%" goto none
+del "%LNK%"
+echo [OK] Start Menu shortcut removed.
+goto tail
+:none
+echo [SKIP] No Start Menu shortcut found.
+:tail
+echo.
+echo Your data in "%~dp0data\" was NOT touched - that is Aster's soul and memory.
+echo To clean everything: delete the whole folder:
+echo   %~dp0
+pause
+"""
+
 
 def _copy_tree(src, dst, ignore=None):
     if not os.path.isdir(src):
@@ -153,6 +189,10 @@ def build(out, engine, model_name=None, data_from=None, with_data=True):
     # 5) 启动件
     with open(os.path.join(out, "启动.bat"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(BAT)
+    with open(os.path.join(out, "安装到开始菜单.bat"), "w", encoding="utf-8", newline="\r\n") as f:
+        f.write(INSTALL_BAT)
+    with open(os.path.join(out, "卸载.bat"), "w", encoding="utf-8", newline="\r\n") as f:
+        f.write(UNINSTALL_BAT)
     with open(os.path.join(out, "VERSION.txt"), "w", encoding="utf-8") as f:
         f.write("AsterAI 便携版\n模型：Aster 3.5B · powered by Aster NEXT-beta（预览）\n"
                 "应用：v1.0.6-beta\n说明：点开 启动.bat 即用；首次启动会自动补齐 data\\ 里的灵魂与记忆。\n")
@@ -162,7 +202,9 @@ def build(out, engine, model_name=None, data_from=None, with_data=True):
                 "2. 第一次启动会自己建 `data\\` 里的灵魂、记忆与 SQL 记忆库，并把大脑预热一遍（约 20~45 秒）。\n"
                 "3. 换电脑/换盘符：整个目录拷走即可，配置里没有绝对路径。\n"
                 "4. 想换大脑：把新的 `.gguf` 放进 `engine\\models\\`，在应用里 `/导入大脑`，或直接替换同名文件。\n"
-                "5. 没有独立显卡也能跑（`ASTER_PROFILE=igpu`），手机端见 `app\\docs\\architecture\\121mL.md`。\n")
+                "5. 想让它在开始菜单出现：双击 `安装到开始菜单.bat`（只放一个快捷方式，不写注册表）；\n"
+                "   不想要了双击 `卸载.bat` —— 它只删快捷方式，**不删 `data\\`**。\n"
+                "6. 没有独立显卡也能跑（`ASTER_PROFILE=igpu`），手机端见 `app\\docs\\architecture\\121mL.md`。\n")
     return {"out": out, "engine_files": n_eng, "model": os.path.basename(src_model),
             "model_mb": round(os.path.getsize(src_model) / 1048576.0, 1)}
 
