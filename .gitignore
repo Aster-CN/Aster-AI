@@ -24,3 +24,4 @@ _backups/
 llama-server.log
 llama-server.pid
 *.pid
+aster_soul.json.tmp
