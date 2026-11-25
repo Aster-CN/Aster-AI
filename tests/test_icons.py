@@ -126,6 +126,27 @@ class WindowIconTest(unittest.TestCase):
                 self.assertGreater(yellow, 0, f"{size}px 帧没有黄面")
                 self.assertGreater(dark / total, 0.10, f"{size}px 帧描边占比太低 {dark}/{total}")
 
+    def test_set_window_icon_sets_this_window_not_just_default(self):
+        """iconbitmap(default=...) 只管「以后新建的窗口」，管不到当前窗口。
+
+        以前只写 default=，WM_GETICON 一直是 0，Windows 退回 Tk 的类图标 ——
+        用户看到的就是「白图标」。这里钉住「必须给当前窗口设一次」。
+        """
+        calls = []
+
+        class QuietRoot:
+            def iconbitmap(self, *args, **kwargs):
+                calls.append((args, kwargs))
+
+        with mock.patch("agent_gui._icon_png_path", lambda: None), \
+                mock.patch("agent_gui.tk.PhotoImage") as photo:
+            self.assertTrue(self.set_icon(QuietRoot()))
+        photo.assert_not_called()
+        positional = [c for c in calls if c[0]]
+        defaults = [c for c in calls if c[1].get("default")]
+        self.assertTrue(positional, "必须调用 iconbitmap(<ico>) 给当前窗口设图标")
+        self.assertTrue(defaults, "还要顺手设默认图标，新建的窗口（设置/面板）才一致")
+
     def test_set_window_icon_survives_missing_image(self):
         with mock.patch("agent_gui._icon_path", lambda: None):
             self.assertFalse(self.set_icon(object()))

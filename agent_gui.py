@@ -1557,28 +1557,37 @@ def _icon_png_path():
 def _set_window_icon(root):
     """把四芒星挂到窗口上；没有图或 Tk 不支持时静默跳过，不影响启动。
 
-    先 iconbitmap(default=ico)：Windows 标题栏 + 任务栏 + Alt-Tab 都认这个，
-    小尺寸由系统挑 ICO 里对应的帧（16px 有专门画过的）；再 iconphoto 兜底
-    （某些环境下 iconbitmap 不生效，PNG 也保证窗口有图标）。
+    两件事都得做，缺一件就出问题（踩过两次）：
+    ① `iconbitmap(ico)` 设的是**这个窗口**的图标（WM_GETICON），任务栏、标题栏、
+       Alt-Tab 都从它取；
+    ② `iconbitmap(default=ico)` 只设「以后新建窗口的默认图标」，管不到当前窗口 ——
+       之前只调这个，WM_GETICON 一直是 0，Windows 就退回去用 Tk 的类图标。
+    PNG 的 iconphoto 只在没有 ICO 时兜底：它拿 512 的 PNG 现场生成小图标，
+    16/24px 一缩就发虚，反而会把清晰的 ICO 顶掉。
     """
-    ok = False
     ico = _icon_path()
     if ico and ico.lower().endswith(".ico"):
-        try:
-            root.iconbitmap(default=ico)
-            ok = True
-        except Exception:
-            pass
+        ok = False
+        for call in (lambda: root.iconbitmap(ico), lambda: root.iconbitmap(default=ico)):
+            try:
+                call()
+                ok = True
+            except tk.TclError:
+                pass
+            except Exception:
+                pass
+        if ok:
+            return True
     png = _icon_png_path()
     if png:
         try:
             img = tk.PhotoImage(file=png)
             root.iconphoto(True, img)
             root._icon_ref = img      # 防止被 GC 回收，图标会变空白
-            ok = True
+            return True
         except Exception:
             pass
-    return ok
+    return False
 
 
 MODS_DIR = os.path.join(_app_root(), "mods")
