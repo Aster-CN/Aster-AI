@@ -1,4 +1,4 @@
-﻿"""从 aster_cloud.db 的 training_pairs 里打捞可用于 L0 蒸馏的干净对话。
+"""从 aster_cloud.db 的 training_pairs 里打捞可用于 L0 蒸馏的干净对话。
 
 规则（保守，只做删减不做改写，唯一例外是去掉结尾的问句）：
 - 用户侧：2~60 字，非纯符号
@@ -13,8 +13,8 @@ import json
 import re
 import sqlite3
 
-DEFAULT_SRC = r"D:\Aster_AI\Aster_AI-code\aster_cloud.db"
-DEFAULT_PERSONA = r"D:\Aster_AI\Aster_AI-code\aster_memory.json"
+DEFAULT_SRC = r"D:\AsterAI\runtime\aster_cloud.db"
+DEFAULT_PERSONA = r"D:\AsterAI\runtime\aster_memory.json"
 
 BAD_AI = [
     "用户:", "AI:", "【", "】", "```", "1.", "2.", "3.", "- ", "* ",

@@ -5,7 +5,7 @@
 ## 目标结构
 
 ```
-D:\Aster_AI\Aster_AI-code\
+D:\AsterAI\runtime\
   ── 121 主体（文件夹外，只有这些）──
   agent_gui.py            1 个 Python 主体
   aster_soul.json         灵魂
@@ -83,3 +83,14 @@ D:\Aster_AI\Aster_AI-code\
 - 保留在根的原因：`tools\package.py` 需要 `build.spec` 与 `CHANGELOG.md`/`LICENSE`/`NOTICE.md`/`README.md`；`training_data.jsonl` 是活数据（`HOME\training_data.jsonl`）。
 - `git-code` 按用户指示未动。
 - 已知残留：`save_json` 每次写入都会生成 `*.bak`（`agent_gui.py:1281`）与 `CLOUD_DB + ".bak"`（`:1197`），会在根目录反复出现；当前手工收进 `_backups\root-20261125\`，是否改为 `_backups\auto\` 待定。
+
+## 二次搬迁：运行区进独立大文件夹（2026-11-25 13:4x）
+
+用户要求：`接下来放到单独的大文件夹吧，只放运行区部分，顺便把桌面上AsterAI的图标与路径也一同修改`。
+
+- 新位置：**`D:\AsterAI\runtime`**（大文件夹 `D:\AsterAI\`，目前只放运行区；训练用的 `llama.cpp` / `models` / `train-venv` / `train-out` 留在原 `D:\Aster_AI\`，不再和运行区混住）。
+- 同盘 `Move-Item`，489 个文件 / 4,742.4 MB 秒级完成；搬前先停掉 `pythonw` 与 `llama-server`，搬后清掉 `__pycache__` 与 `.testtmp`。
+- 桌面快捷方式 `C:\Users\22685\Desktop\Aster_AI.lnk` 已改：目标 `D:\Dev\Python\pythonw.exe`、参数 `"D:\AsterAI\runtime\agent_gui.py"`、工作目录 `D:\AsterAI\runtime`、图标 `D:\AsterAI\runtime\assets\AsterAI.ico`（原先图标是 `,0`，即 pythonw 的默认图标）。
+- 全仓库把硬编码的 `D:\Aster_AI\Aster_AI-code` 换成 `D:\AsterAI\runtime`（46 个文件，含 `AGENTS.md`、`tools\verify_runtime.py` 的 `--root` 默认值、`tools\sync_runtime_next.py` 的 `RT`）。
+- 顺手修一个真 bug：`tools\aster_dev.py` 的 `redirect_home()` 仍把日志写成 `<home>\agent.log`（`core.LOG_PATH = os.path.join(home, "agent.log")`），与「日志进 `logs\`」的约定冲突 —— 冒烟一次就在运行区根目录留下 `agent.log`。改为写 `<home>\logs\agent.log`（自己建目录，因为 `HOME_DIR` 不在这里改）。
+- 验证：`tools\verify_runtime.py`（新默认路径）exit 0、「✅ 骨架 / 模型 / 本体 均在运行区且可用」「[便携] ✅ soul 里没有绝对路径」；桌面快捷方式拉起 13:45:01 → `就绪 21s`、`预热 47s`；运行区根目录 **11 个文件、无 `agent.log` / 无 `.bak`**。

@@ -6,7 +6,7 @@ import shutil
 import sqlite3
 import time
 
-RUN = r"D:\Aster_AI\Aster_AI-code"
+RUN = r"D:\AsterAI\runtime"
 DB = os.path.join(RUN, "aster_cloud.db")
 OUT = os.path.join(RUN, "training_data.jsonl")
 MEM = os.path.join(RUN, "aster_memory.json")

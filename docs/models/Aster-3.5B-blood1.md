@@ -59,7 +59,7 @@ D:\Dev\Python\pythonw.exe D:\office\_next_home\agent_gui.py
 
 ```powershell
 Remove-Item Env:ASTER_ENGINE_DIR        # 或指回运行区引擎
-$env:ASTER_ENGINE_DIR = 'D:\Aster_AI\Aster_AI-code\engine'
+$env:ASTER_ENGINE_DIR = 'D:\AsterAI\runtime\engine'
 ```
 
 数据（soul / memory / db）完全不动；回退后应用跑回 `Aster:3B v1.0.0`，无需重训。
@@ -74,7 +74,7 @@ python -B tools\merge_lora.py --base D:\Aster_AI\models\qwen2.5-3b-instruct `
 python -B tools\grow_layers.py --src D:\office\_grow\v1_merged --out D:\office\_grow\v1_41l --add 5 --init-scale 0.1
 # 3. grow35 / blood1 两轮训练见 docs/eval/grow35_report.md 与 blood1_report.md 的命令行
 # 4. 量化
-D:\Aster_AI\Aster_AI-code\engine\llama-quantize.exe in.gguf out.gguf Q4_K_M
+D:\AsterAI\runtime\engine\llama-quantize.exe in.gguf out.gguf Q4_K_M
 ```
 
 ## 八、署名

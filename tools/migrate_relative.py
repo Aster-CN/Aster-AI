@@ -8,8 +8,8 @@ r"""把某个 home 的「大脑路径」改成可搬移的形式（相对路径 
 
 默认只预演；`--apply` 才写（写前备份 soul）。用法：
 
-    python -B tools\migrate_relative.py --home D:\Aster_AI\Aster_AI-code
-    python -B tools\migrate_relative.py --home D:\Aster_AI\Aster_AI-code --apply
+    python -B tools\migrate_relative.py --home D:\AsterAI\runtime
+    python -B tools\migrate_relative.py --home D:\AsterAI\runtime --apply
 """
 import argparse
 import json

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-r"""第一次把 Aster 3.5B（NEXT-beta）同步到工作区外 —— 运行区 `D:\Aster_AI\Aster_AI-code`。
+r"""第一次把 Aster 3.5B（NEXT-beta）同步到工作区外 —— 运行区 `D:\AsterAI\runtime`。
 
 默认只预演（--dry）。加 `--apply` 才写，并且：
 
@@ -27,7 +27,7 @@ import time
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 WS = r"D:\office\AsterAI"
-RT = r"D:\Aster_AI\Aster_AI-code"
+RT = r"D:\AsterAI\runtime"
 NEXT_ENGINE = r"D:\office\lab\engines\next"
 NEXT_MODEL = os.path.join(NEXT_ENGINE, "models", "aster-3b-v1.0.0.q4_K_M.gguf")
 NEXT_SHA16 = "3b2399f852893322"

@@ -12,7 +12,7 @@ import os
 BASE_DATASET = r"D:\office\_train\dataset_next_v2.jsonl"
 ANCHORS = r"D:\office\_train\anchors_blood1.jsonl"
 OUT = r"D:\office\_train\dataset_blood1.jsonl"
-MEMORY = r"D:\Aster_AI\Aster_AI-code\aster_memory.json"
+MEMORY = r"D:\AsterAI\runtime\aster_memory.json"
 
 
 def persona():

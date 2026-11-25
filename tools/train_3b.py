@@ -17,7 +17,7 @@ from transformers import (AutoModelForCausalLM, AutoTokenizer, DataCollatorForSe
                           Trainer, TrainingArguments)
 
 BASE = r"D:\Aster_AI\models\qwen2.5-3b-instruct"
-DATA = r"D:\Aster_AI\Aster_AI-code\training_data.jsonl"
+DATA = r"D:\AsterAI\runtime\training_data.jsonl"
 OUT = r"D:\Aster_AI\train-out\aster-3b"
 
 

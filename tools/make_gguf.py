@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 CONVERT = r"D:\Aster_AI\llama.cpp\convert_hf_to_gguf.py"
-QUANTIZE = r"D:\Aster_AI\Aster_AI-code\engine\llama-quantize.exe"
+QUANTIZE = r"D:\AsterAI\runtime\engine\llama-quantize.exe"
 PY = r"D:\Aster_AI\train-venv\Scripts\python.exe"
 
 

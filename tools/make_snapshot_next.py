@@ -19,7 +19,7 @@ import sys
 import time
 
 WS = r"D:\office\AsterAI"
-RUNTIME = r"D:\Aster_AI\Aster_AI-code"
+RUNTIME = r"D:\AsterAI\runtime"
 NEXT_ENGINE = r"D:\office\_next_engine"
 DEST_ROOT = r"D:\Aser_AI-V,BETA,KV\AsterAI-NEXT-beta1"
 

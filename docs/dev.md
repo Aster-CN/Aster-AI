@@ -46,7 +46,7 @@ python tools/aster_dev.py --batch cases.json --json
 直接对 `--home` 指向真实目录会改动它的 `aster_soul.json` / `agent.log`（启动即写）。所以调试正式实例时用克隆：
 
 ```bash
-python tools/aster_dev.py --clone-home "D:\Aster_AI\Aster_AI-code" --check
+python tools/aster_dev.py --clone-home "D:\AsterAI\runtime" --check
 ```
 
 - 复制：`aster_soul.json`、`aster_memory.json`、`aster_cloud.db`、`mods/`（含 `.legacy_seen.json`，排除 `__pycache__`）；

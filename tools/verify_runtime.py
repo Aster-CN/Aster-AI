@@ -3,7 +3,7 @@ r"""运行区完整性自检 —— 骨架（121）/ 模型（B）/ 本体（可
 
 用法（需要读运行区；不改数据）：
 
-    python -B tools\verify_runtime.py                       # 默认 D:\Aster_AI\Aster_AI-code
+    python -B tools\verify_runtime.py                       # 默认 D:\AsterAI\runtime
     python -B tools\verify_runtime.py --root <目录> --skip-smoke
 """
 import argparse
@@ -30,7 +30,7 @@ def size_mb(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default=r"D:\Aster_AI\Aster_AI-code")
+    ap.add_argument("--root", default=r"D:\AsterAI\runtime")
     ap.add_argument("--skip-smoke", action="store_true", help="不做引擎冒烟（省 20~40 s）")
     a = ap.parse_args()
     root = os.path.abspath(a.root)

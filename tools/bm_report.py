@@ -5,7 +5,7 @@ r"""121-BM 嵌合报告（只读）。
 看一眼「骨架 + 大脑 + mod」四件东西是否真的接在一起：
     python -B tools/bm_report.py            # 快速：文件大小与配置
     python -B tools/bm_report.py --deep     # 再算一次模型 SHA256（慢，2 GB 约 5 秒）
-    python -B tools/bm_report.py --home D:\Aster_AI\Aster_AI-code
+    python -B tools/bm_report.py --home D:\AsterAI\runtime
 """
 
 import argparse
