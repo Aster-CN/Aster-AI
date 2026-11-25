@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """v1.0.3-beta 的离线单测：MOD 加载器 / 权限隔离 / 联网 MOD 的纯函数。
 
 跑法（仓库根目录）：
@@ -289,7 +289,12 @@ class TestNetReadPure(unittest.TestCase):
 
 class TestCoreHelpers(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(core.APP_VERSION, "1.0.6-beta")
+        # 别把版本号钉死：每次发版都会改，钉死只会让发版时被迫改测试。
+        # 真正要保证的是「格式对」且「CHANGELOG 里有这一版」。
+        self.assertRegex(core.APP_VERSION, r"^\d+\.\d+\.\d+(?:-[a-z]+)?$")
+        with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
+            self.assertIn(f"## v{core.APP_VERSION} ", f.read(),
+                          "CHANGELOG 里没有当前版本的条目")
 
     def test_decode_gb18030(self):
         raw = "中文编码".encode("gb18030")

@@ -14,6 +14,7 @@
 - 真实引擎：`python -B tools/aster_dev.py --home '<已存在的 home 副本>' --msg "..." --real --trace`。
 - 临时目录放 `.testtmp/<uuid>/` 并自己 `os.makedirs`：`tempfile.mkdtemp` 在 Windows 上会建出"仅所有者"目录，sqlite 打不开。
 - 新增行为要带测试；GUI 冒烟用 `tests/smoke_gui.py`。
+- PowerShell 脚本里 **`$home` / `$HOME` 是只读自动变量**：`$home = ...` 赋值会被拒，变量仍是用户主目录（曾把 `ASTER_HOME` 指过去）。脚本里换名字用（`$pkgHome`、`$devHome`），涉及删除/改写的路径先 `Resolve-Path` 核对。
 
 ## 三、署名
 
