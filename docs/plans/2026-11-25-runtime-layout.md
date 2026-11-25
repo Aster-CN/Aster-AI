@@ -94,3 +94,19 @@ D:\AsterAI\
 - 红区 `git-code` 不随运行区走，单独留在 `D:\Aster_AI\Aster_AI-code\git-code`。
 - 配套工具修正：`tools\verify_runtime.py` 的冒烟改为用脚本自身目录下的 `aster_dev.py`（运行区不再带 `tools\` 也能自检），启动脚本检测同时认 `启动.bat`；`tools\aster_dev.py` 的 `redirect_home()` 让日志进 `<home>\logs\`。
 - 实机验证：17:41 从 `启动.bat` 起 → 引擎 20 s 就绪、预热 41 s、4 个 mod 就位；`verify_runtime --root D:\AsterAI` exit 0。
+
+## 备份归位（2026-11-25 18:10，用户：`这个问题可能成为了bug`）
+
+**症状**：运行目录里反复冒出 `aster_soul.json.bak`、`aster_cloud.db.bak`，手动收走还会再生。
+
+**根因（两处，都算 bug）**：
+1. `save_json()` 每次存盘都 `shutil.copy2(fp, fp + ".bak")`，备份就丢在**数据文件旁边**（运行目录）；`init_cloud_db()` 每次启动再复制一份 `aster_cloud.db.bak`（380 KB）。一晚上十几个。
+2. 没有任何「内容没变就别写」的判断：启动时 `init_env` 无条件 `save_json(SOUL_JSON, self.soul)`，灵魂文件每次启动都被重写一遍——多一次无谓的磁盘抖动，也多一个写入崩溃窗口。
+
+**修法**：
+- `_backup_dir()` = `<HOME>\_backups\auto`（建不出退回 HOME，只读目录不崩）；`backup_path(fp)` 给出备份落点；`save_json()` 与 `init_cloud_db()` 都改走它。
+- `save_json()` 先序列化，和磁盘上现有文本比对：**一字不差就返回 False 不写盘**（不改 mtime、不产 `.bak`）。
+- `load_json()` 读坏时：证据存 `evidence_path(fp)`（`_backups\auto\<名>.corrupt`），恢复顺序 `backup_path(fp)` → 老位置 `fp + ".bak"`（升级不丢人格）。
+- `tidy_home_backups()`：启动时把运行目录里遗留的 `*.bak` / `*.corrupt` 收进 `_backups\auto\*.legacy.*`（新位置已有更新的备份就直接删旧的），由 `ensure_home_files()` 调用并写一行日志「[备份归位] …」。
+
+**验证**：`tests\test_backup_housekeeping.py` 11 例（备份落点、去抖、坏的恢复、老备份兼容、启动清扫、SQL 库备份）；全仓库 629 例 OK；运行区实机启动 → 引擎 20 s 就绪、预热 41 s，`aster_soul.json` 的 mtime **未变**，根目录 0 个 `.bak`/`.tmp`，`_backups\auto` 里是 `aster_soul.json.bak` + `*.legacy.bak`。

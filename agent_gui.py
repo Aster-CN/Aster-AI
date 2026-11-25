@@ -33,6 +33,39 @@ def _logs_dir():
         return HOME_DIR
 
 
+def _backup_dir():
+    r"""历史备份统一放 <HOME>\_backups\auto；建不出来就退回 HOME（只读目录也不崩）。
+
+    以前 save_json 把上一版丢成 `aster_soul.json.bak` 就在运行目录里，灵魂一存盘
+    根目录就多一个 .bak，一晚上能堆十几个，运行区看着像没收拾过。
+    """
+    d = os.path.join(HOME_DIR, "_backups", "auto")
+    try:
+        os.makedirs(d, exist_ok=True)
+        return d
+    except OSError:
+        return HOME_DIR
+
+
+def backup_path(fp):
+    r"""某份数据的「上一版」该落在哪：<HOME>\_backups\auto\<文件名>.bak。
+
+    备份目录建不出来时退回老位置（fp + ".bak"），保证宁可有脏文件也别丢人格。
+    """
+    d = _backup_dir()
+    if os.path.abspath(d) == os.path.abspath(HOME_DIR):
+        return fp + ".bak"
+    return os.path.join(d, os.path.basename(fp) + ".bak")
+
+
+def evidence_path(fp):
+    r"""读坏了的那份原样留证：<HOME>\_backups\auto\<文件名>.corrupt（不是 .bak.corrupt）。"""
+    d = _backup_dir()
+    if os.path.abspath(d) == os.path.abspath(HOME_DIR):
+        return fp + ".corrupt"
+    return os.path.join(d, os.path.basename(fp) + ".corrupt")
+
+
 LOG_PATH = os.path.join(_logs_dir(), "agent.log")
 TRAIN_JSONL = os.path.join(HOME_DIR, "training_data.jsonl")
 LOG_MAX_LINES = 4000
@@ -1171,6 +1204,9 @@ def ensure_home_files():
     """
     made = []
     try:
+        moved = tidy_home_backups()
+        if moved:
+            file_log("备份归位", "已把 " + " / ".join(moved) + " 收进 _backups\\auto")
         if not os.path.exists(SOUL_JSON):
             soul = dict(DEFAULT_SOUL)
             soul["active_backend"] = "local"
@@ -1194,7 +1230,7 @@ def ensure_home_files():
 def init_cloud_db():
     try:
         if os.path.exists(CLOUD_DB):
-            try: shutil.copy(CLOUD_DB, CLOUD_DB + ".bak")
+            try: shutil.copy(CLOUD_DB, backup_path(CLOUD_DB))
             except: pass
         conn = sqlite3.connect(CLOUD_DB, timeout=5)
         conn.executescript("""
@@ -1261,26 +1297,78 @@ def load_json(fp, default):
     try:
         return _read(fp)
     except Exception:
-        # 坏了先留证据，再尝试 .bak，最后才回默认——绝不静默覆盖灵魂文件
-        try: shutil.copy2(fp, fp + ".corrupt")
+        # 坏了先留证据，再尝试备份，最后才回默认——绝不静默覆盖灵魂文件
+        try: shutil.copy2(fp, evidence_path(fp))
         except Exception: pass
-        if os.path.exists(fp + ".bak"):
-            try: return _read(fp + ".bak")
-            except Exception: pass
+        for cand in (backup_path(fp), fp + ".bak"):   # 先新位置，再兼容老位置
+            if os.path.exists(cand):
+                try: return _read(cand)
+                except Exception: pass
         return _clone(default)
 
+
 def save_json(fp, data):
-    """原子写：先写 .tmp 再替换，并把上一版留成 .bak（崩在写一半也不会毁掉人格）。"""
-    tmp = fp + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=4)
-        f.flush()
-        try: os.fsync(f.fileno())
-        except Exception: pass
+    r"""原子写：先写 .tmp 再替换，并把上一版留成备份（崩在写一半也不会毁掉人格）。
+
+    两条约束（2026-11-25 修）：
+    - 备份落 `_backups\auto\`，不再往运行目录里丢 `.bak`；
+    - 内容与磁盘上一字不差时直接返回 False，不重写、不生成备份——
+      否则「启动一次就重写灵魂、顺手多一个 .bak」，纯属自找磁盘抖动。
+    返回 True 表示真写了盘。
+    """
+    text = json.dumps(data, ensure_ascii=False, indent=4)
     if os.path.exists(fp):
-        try: shutil.copy2(fp, fp + ".bak")
-        except Exception: pass
-    os.replace(tmp, fp)
+        try:
+            with open(fp, "r", encoding="utf-8-sig") as f:
+                if f.read() == text:
+                    return False
+        except OSError:
+            pass
+    tmp = fp + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            try: os.fsync(f.fileno())
+            except Exception: pass
+        if os.path.exists(fp):
+            try: shutil.copy2(fp, backup_path(fp))
+            except Exception: pass
+        os.replace(tmp, fp)
+    except OSError:
+        try: os.remove(tmp)
+        except OSError: pass
+        raise
+    return True
+
+
+def tidy_home_backups():
+    r"""把老版本留在运行目录里的 *.bak / *.corrupt 收进 _backups\auto\。
+
+    只处理灵魂 / 记忆 / SQL 记忆库这三份（别的文件不动）。新位置已经有更新的备份时，
+    老的直接删掉——保留最新那份就够，不然一年下来又是一堆。
+    """
+    moved = []
+    dest_dir = _backup_dir()
+    if os.path.abspath(dest_dir) == os.path.abspath(HOME_DIR):
+        return moved                      # 备份目录都建不出来，别折腾了
+    for fp in (SOUL_JSON, MEMORY_JSON, CLOUD_DB):
+        base = os.path.basename(fp)
+        for suf in (".bak", ".corrupt"):
+            src = fp + suf
+            if not os.path.exists(src):
+                continue
+            dest = os.path.join(dest_dir, base + ".legacy" + suf)
+            try:
+                if os.path.exists(dest):
+                    os.remove(src)
+                else:
+                    os.replace(src, dest)
+                moved.append(base + suf)
+            except OSError:
+                pass
+    return moved
+
 
 def check_port():
     try: return requests.get(OLLAMA_BASE, timeout=2).status_code == 200
