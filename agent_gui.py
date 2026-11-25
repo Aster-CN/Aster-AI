@@ -225,7 +225,7 @@ def embedded_server_path():
 
 
 def _model_dirs():
-    """找 gguf 的目录：先 <HOME>\models（121-BM 的「模型」独立文件夹），再 engine\models。"""
+    r"""找 gguf 的目录：先 <HOME>\models（121-BM 的「模型」独立文件夹），再 engine\models。"""
     out = []
     home_models = os.path.join(HOME_DIR, "models")
     if os.path.isdir(home_models):

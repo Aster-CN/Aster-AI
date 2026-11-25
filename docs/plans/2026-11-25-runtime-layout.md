@@ -72,3 +72,14 @@ D:\Aster_AI\Aster_AI-code\
 ## 花费
 
 全本地：移动 ~1 分钟、验证 ~5 分钟（含一次真机启动）。¥0（会话另计）。
+
+## 执行结果（2026-11-25 13:0x，已落地运行区）
+
+- 代码先同步 → 再移动，全程记 `_backups\layout-20261125\move-log.txt`，soul 备份 `_backups\layout-20261125\aster_soul.json.bak`。
+- `models\` 收纳 `aster-3b-next-beta.q4_K_M.gguf`（2064 MB）与 `aster-3b-qwen25-legacy.q4_K_M.gguf`（1840 MB）；`logs\` 收纳 `agent.log` / `llama-server.log` / `llama-server.pid`；空的 `engine\models` 已删。
+- soul：`model_path` = `models\aster-3b-next-beta.q4_K_M.gguf`（相对路径，整目录可搬）。
+- 新增 `启动.bat`（ASCII 提示 + CRLF）：设 `ASTER_HOME=%~dp0`、`ASTER_ENGINE_DIR=%~dp0engine`，找 `pythonw.exe` 后 `start` 拉起；真机验证 13:03 起 `就绪 22s` 并写入 `logs\agent.log`。
+- 根目录最终 **11 个文件 + 10 个文件夹**：`agent_gui.py`、`aster_soul.json`、`aster_memory.json`、`aster_cloud.db`、`training_data.jsonl`、`启动.bat`、`README.md`、`LICENSE`、`NOTICE.md`、`CHANGELOG.md`、`build.spec`。`AGENTS.md`/`AUTHORS.md` → `docs\`，`requirements*.txt`/`train_aster.py`/`.gitignore` → `docs\dev\`。
+- 保留在根的原因：`tools\package.py` 需要 `build.spec` 与 `CHANGELOG.md`/`LICENSE`/`NOTICE.md`/`README.md`；`training_data.jsonl` 是活数据（`HOME\training_data.jsonl`）。
+- `git-code` 按用户指示未动。
+- 已知残留：`save_json` 每次写入都会生成 `*.bak`（`agent_gui.py:1281`）与 `CLOUD_DB + ".bak"`（`:1197`），会在根目录反复出现；当前手工收进 `_backups\root-20261125\`，是否改为 `_backups\auto\` 待定。

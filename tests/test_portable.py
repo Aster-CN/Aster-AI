@@ -97,13 +97,17 @@ class ApplyBrainPathsTest(unittest.TestCase):
 
 
 class EmbeddedModelPreferenceTest(unittest.TestCase):
+    """注意：运行区现在有真的 models\\ 目录，测试必须把 HOME_DIR 也指到空目录，
+    否则 _model_dirs() 会先看到真模型，把被测的那份挡住。"""
+
     def test_legacy_only_used_when_nothing_else(self):
         base = os.path.join(os.getcwd(), ".testtmp", "portable_pick")
         models = os.path.join(base, "models")
         os.makedirs(models, exist_ok=True)
         _touch(os.path.join(models, "aster-3b-qwen25-legacy.q4_K_M.gguf"), 64 * 1024)
         _touch(os.path.join(models, "aster-3b-next-beta.q4_K_M.gguf"), 64 * 1024)
-        with mock.patch.object(core, "ENGINE_DIR", base), \
+        with mock.patch.object(core, "HOME_DIR", os.path.join(base, "empty_home")), \
+             mock.patch.object(core, "ENGINE_DIR", base), \
              mock.patch.object(core, "BRAIN_MIN_BYTES", 1024), \
              mock.patch.object(core, "_MODEL_OVERRIDE", {"path": None}):
             got = core.embedded_model_path()
@@ -114,7 +118,8 @@ class EmbeddedModelPreferenceTest(unittest.TestCase):
         models = os.path.join(base, "models")
         os.makedirs(models, exist_ok=True)
         _touch(os.path.join(models, "aster-3b-qwen25-legacy.q4_K_M.gguf"), 64 * 1024)
-        with mock.patch.object(core, "ENGINE_DIR", base), \
+        with mock.patch.object(core, "HOME_DIR", os.path.join(base, "empty_home")), \
+             mock.patch.object(core, "ENGINE_DIR", base), \
              mock.patch.object(core, "BRAIN_MIN_BYTES", 1024), \
              mock.patch.object(core, "_MODEL_OVERRIDE", {"path": None}):
             got = core.embedded_model_path()
