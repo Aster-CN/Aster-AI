@@ -134,7 +134,8 @@ def main():
     print(f"  DLL         : {len(dlls)} 个；加速目录：{', '.join(cuda) or '无（走 CPU）'}")
     if len(dlls) < 5:
         bad.append("引擎 DLL 不完整")
-    print(f"  启动脚本    : {'launch.bat 有' if os.path.exists(os.path.join(root, 'launch.bat')) else '（无，可用 pythonw agent_gui.py）'}")
+    launcher = next((n for n in ("启动.bat", "launch.bat") if os.path.exists(os.path.join(root, n))), "")
+    print(f"  启动脚本    : {launcher + ' 有' if launcher else '（无，可用 pythonw agent_gui.py）'}")
 
     # ---------- 4. 真机冒烟 ----------
     if not a.skip_smoke and st.get("ok"):
@@ -144,9 +145,10 @@ def main():
             json.dump(["你是谁", "晚安，Aster"], f, ensure_ascii=False)
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         env.pop("ASTER_ENGINE_DIR", None)
-        r = subprocess.run([sys.executable, "-B", "tools/aster_dev.py", "--home", root,
-                            "--batch", msg, "--real", "--trace"],
-                           cwd=root, env=env, capture_output=True, text=True,
+        # 运行区可以只放应用本体（不带 tools\），此时用本脚本旁边的 aster_dev.py
+        dev = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aster_dev.py")
+        args = [sys.executable, "-B", dev, "--home", root, "--batch", msg, "--real", "--trace"]
+        r = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=600)
         try:
             os.remove(msg)

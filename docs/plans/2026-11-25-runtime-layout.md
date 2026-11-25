@@ -83,3 +83,14 @@ D:\AsterAI\
 - 保留在根的原因：`tools\package.py` 需要 `build.spec` 与 `CHANGELOG.md`/`LICENSE`/`NOTICE.md`/`README.md`；`training_data.jsonl` 是活数据（`HOME\training_data.jsonl`）。
 - `git-code` 按用户指示未动。
 - 已知残留：`save_json` 每次写入都会生成 `*.bak`（`agent_gui.py:1281`）与 `CLOUD_DB + ".bak"`（`:1197`），会在根目录反复出现；当前手工收进 `_backups\root-20261125\`，是否改为 `_backups\auto\` 待定。
+
+## 最终落地（2026-11-25 17:45，用户定稿：只留应用关联文件）
+
+- 运行区整体在 `D:\AsterAI\`（`D:\Aster_AI\Aster_AI-code` 与 `D:\AsterAI\runtime` 两个旧位置都已清空/删除）。
+- **只保留应用运行必需的东西**（根目录 6 文件 + 6 文件夹）：
+  - 文件：`agent_gui.py`、`aster_soul.json`、`aster_memory.json`、`aster_cloud.db`、`training_data.jsonl`、`启动.bat`
+  - 文件夹：`assets\`（图标/立绘）、`engine\`、`models\`、`mods\`、`logs\`、`_backups\`（数据备份）
+- 移出运行区的开发/文档文件（`docs\`、`tests\`、`tools\`、`AGENTS.md`、`AUTHORS.md`、`README.md`、`CHANGELOG.md`、`LICENSE`、`NOTICE.md`、`build.spec`、`requirements*.txt`、`train_aster.py`、`.gitignore`）已回到仓库 `D:\office\AsterAI`（暂存备份 `D:\office\_diag\runtime-extra-20261125\`，161 文件 / 0.9 MB）。
+- 红区 `git-code` 不随运行区走，单独留在 `D:\Aster_AI\Aster_AI-code\git-code`。
+- 配套工具修正：`tools\verify_runtime.py` 的冒烟改为用脚本自身目录下的 `aster_dev.py`（运行区不再带 `tools\` 也能自检），启动脚本检测同时认 `启动.bat`；`tools\aster_dev.py` 的 `redirect_home()` 让日志进 `<home>\logs\`。
+- 实机验证：17:41 从 `启动.bat` 起 → 引擎 20 s 就绪、预热 41 s、4 个 mod 就位；`verify_runtime --root D:\AsterAI` exit 0。

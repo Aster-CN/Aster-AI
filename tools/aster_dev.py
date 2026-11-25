@@ -68,7 +68,12 @@ def redirect_home(home):
     core.MEMORY_JSON = os.path.join(home, "aster_memory.json")
     core.CLOUD_DB = os.path.join(home, "aster_cloud.db")
     core.MODEFILE_PATH = os.path.join(home, "Modelfile.aster")
-    core.LOG_PATH = os.path.join(home, "agent.log")
+    logs = os.path.join(home, "logs")
+    try:
+        os.makedirs(logs, exist_ok=True)
+    except OSError:
+        logs = home
+    core.LOG_PATH = os.path.join(logs, "agent.log")
     core.TRAIN_JSONL = os.path.join(home, "training_data.jsonl")
     return home
 
