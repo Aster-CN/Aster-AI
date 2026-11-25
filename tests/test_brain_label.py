@@ -28,6 +28,17 @@ class BrainLabelTest(unittest.TestCase):
         self.assertIn("旧版人格脑", core.brain_label("aster:b3"))
         self.assertIn("未加载人格", core.brain_label("qwen2.5:3b"))
 
+    def test_dict_override_is_rendered_as_one_line(self):
+        """早期工具把身份牌写成了字典，状态栏里会直接印出 {'name': ...} 这种源码。"""
+        got = core.brain_label(None, {"name": "Aster 3.5B", "base": "Aster NEXT-beta",
+                                      "version": "0.1.0-next"})
+        self.assertEqual(got, "Aster 3.5B v0.1.0-next · powered by Aster NEXT-beta")
+        self.assertNotIn("{", got)
+
+    def test_dict_without_version(self):
+        self.assertEqual(core.brain_label(None, {"name": "Aster 3.5B", "base": "Aster NEXT-beta"}),
+                         "Aster 3.5B · powered by Aster NEXT-beta")
+
 
 if __name__ == "__main__":
     unittest.main()

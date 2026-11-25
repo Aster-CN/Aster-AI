@@ -58,14 +58,47 @@ class AssetFilesTest(unittest.TestCase):
 class WindowIconTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from agent_gui import _icon_path, _set_window_icon
+        from agent_gui import _icon_path, _icon_png_path, _set_window_icon
         cls.icon_path = staticmethod(_icon_path)
+        cls.png_path = staticmethod(_icon_png_path)
         cls.set_icon = staticmethod(_set_window_icon)
 
-    def test_icon_path_points_at_transparent_star(self):
+    def test_icon_path_prefers_ico(self):
+        """Windows 的标题栏/任务栏只认 ICO，PNG 会被缩成一团糊。"""
         path = self.icon_path()
         self.assertTrue(path and os.path.exists(path))
+        self.assertEqual(os.path.basename(path), "AsterAI.ico")
+
+    def test_png_fallback_still_points_at_transparent_star(self):
+        path = self.png_path()
+        self.assertTrue(path and os.path.exists(path))
         self.assertEqual(os.path.basename(path), "AsterAI-transparent.png")
+
+    def test_small_ico_frames_keep_black_outline(self):
+        """16px 帧以前一个黑像素都没有（描边被降采样平均掉了），这里钉住。"""
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("没有 Pillow，跳过像素级检查")
+        with Image.open(os.path.join(ASSETS, "AsterAI.ico")) as ico:
+            for size in (16, 24, 32):
+                ico.size = (size, size)
+                frame = ico.convert("RGBA")
+                total = dark = yellow = 0
+                for y in range(size):
+                    for x in range(size):
+                        r, g, b, a = frame.getpixel((x, y))
+                        if a < 90:
+                            continue
+                        total += 1
+                        if r < 90 and g < 90 and b < 90:
+                            dark += 1
+                        elif r > 150 and g > 130 and b < 120:
+                            yellow += 1
+                self.assertGreater(total, 0, f"{size}px 帧全是透明的")
+                self.assertGreater(dark, 0, f"{size}px 帧没有黑描边")
+                self.assertGreater(yellow, 0, f"{size}px 帧没有黄面")
+                self.assertGreater(dark / total, 0.10, f"{size}px 帧描边占比太低 {dark}/{total}")
 
     def test_set_window_icon_survives_missing_image(self):
         with mock.patch("agent_gui._icon_path", lambda: None):
@@ -74,6 +107,8 @@ class WindowIconTest(unittest.TestCase):
     def test_set_window_icon_survives_broken_tk(self):
         class BadRoot:
             def iconphoto(self, *a, **k):
+                raise RuntimeError("no display")
+            def iconbitmap(self, *a, **k):
                 raise RuntimeError("no display")
         self.assertFalse(self.set_icon(BadRoot()))
 

@@ -97,9 +97,17 @@ def brain_label(model=None, override=None):
     """状态栏/日志用的一行身份牌，例如 'Aster 3.5B v0.1.0-next · powered by Aster NEXT-beta'。
 
     override（soul["brain_label"]）优先，用来在不改代码的情况下换模型身份牌；
-    缺省仍按 LOCAL_BRAIN 描述现役 3B。
+    缺省仍按 LOCAL_BRAIN 描述现役 3B。override 允许是字符串，也允许是
+    {"name","base","version"} 这种字典（早期工具写进去的），一律渲染成一行。
     """
     if override:
+        if isinstance(override, dict):
+            name = str(override.get("name") or "").strip()
+            base = str(override.get("base") or "").strip()
+            ver = str(override.get("version") or "").strip()
+            if name and base:
+                return f"{name} v{ver} · powered by {base}" if ver else f"{name} · powered by {base}"
+            return name or base or str(override)
         return str(override)
     m = model or LOCAL_BRAIN["model"]
     if m == LOCAL_BRAIN["model"]:
@@ -1488,12 +1496,9 @@ def _app_root():
     return APP_DIR
 
 
-def _icon_path():
-    """窗口/任务栏图标：四芒星。优先用去白底的透明版，找不到就退回原图。
-
-    源码运行时 assets/ 在仓库根；打包后在 exe 旁边（见 build.spec 与 tools/package.py）。
-    """
-    for name in ("AsterAI-transparent.png", "AsterAI.png"):
+def _asset_file(*names):
+    """在 assets/ 里按顺序找第一个存在的文件（源码运行在仓库根，打包后在 exe 旁）。"""
+    for name in names:
         for base in (APP_DIR, CURRENT_DIR):
             path = os.path.join(base, "assets", name)
             if os.path.exists(path):
@@ -1501,18 +1506,45 @@ def _icon_path():
     return None
 
 
+def _icon_path():
+    """窗口/任务栏图标：四芒星。
+
+    优先给 Windows 用 ICO（系统会自己挑 16/24/32 帧，标题栏和小列表都清楚）；
+    ICO 缺失才退回 PNG（iconphoto 用）。源码运行时 assets/ 在仓库根，
+    打包后在 exe 旁边（见 build.spec 与 tools/package.py）。
+    """
+    return _asset_file("AsterAI.ico", "AsterAI-transparent.png", "AsterAI.png")
+
+
+def _icon_png_path():
+    return _asset_file("AsterAI-transparent.png", "AsterAI.png")
+
+
 def _set_window_icon(root):
-    """把四芒星挂到窗口上；没有图或 Tk 不支持 PNG 时静默跳过，不影响启动。"""
-    path = _icon_path()
-    if not path:
-        return False
-    try:
-        img = tk.PhotoImage(file=path)
-        root.iconphoto(True, img)
-        root._icon_ref = img          # 防止被 GC 回收，图标会变空白
-        return True
-    except Exception:
-        return False
+    """把四芒星挂到窗口上；没有图或 Tk 不支持时静默跳过，不影响启动。
+
+    先 iconbitmap(default=ico)：Windows 标题栏 + 任务栏 + Alt-Tab 都认这个，
+    小尺寸由系统挑 ICO 里对应的帧（16px 有专门画过的）；再 iconphoto 兜底
+    （某些环境下 iconbitmap 不生效，PNG 也保证窗口有图标）。
+    """
+    ok = False
+    ico = _icon_path()
+    if ico and ico.lower().endswith(".ico"):
+        try:
+            root.iconbitmap(default=ico)
+            ok = True
+        except Exception:
+            pass
+    png = _icon_png_path()
+    if png:
+        try:
+            img = tk.PhotoImage(file=png)
+            root.iconphoto(True, img)
+            root._icon_ref = img      # 防止被 GC 回收，图标会变空白
+            ok = True
+        except Exception:
+            pass
+    return ok
 
 
 MODS_DIR = os.path.join(_app_root(), "mods")
@@ -2431,6 +2463,36 @@ def _enable_dpi():
             pass
 
 
+class BootBuffer:
+    r"""启动期的日志漏斗：琐碎信息先攒着，预热成功后只吐一行「就绪」。
+
+    以前从点开到能说话，对话区会依次冒出「已启动 / SQL 已就绪 / MOD 已加载 x4 /
+    档位 / 就绪 port / 已加载 4 个」十来条，全是过程，不是用户想看的东西。
+    现在这些进 buffer，结束时合成一排摘要；**警告和报错仍然当场说**，不许被静音吞掉。
+    """
+    ALWAYS_SHOW = ("⚠️", "❌", "失败", "错误", "Traceback", "不能", "缺")
+
+    def __init__(self):
+        self.notes = []      # 攒下来的明细，供「📋 启动」面板查看
+        self.errors = []     # 该立刻显示的
+
+    def absorb(self, sender, msg):
+        """吃掉一条日志；返回 True 表示已经在 buffer 里，不必显示。"""
+        text = str(msg)
+        row = (time.strftime("%H:%M:%S"), str(sender), text)
+        if any(k in text for k in self.ALWAYS_SHOW):
+            self.errors.append(row)
+            return False
+        self.notes.append(row)
+        return True
+
+    def detail_text(self):
+        rows = self.notes + self.errors
+        if not rows:
+            return "（这次启动没有记录）"
+        return "\n".join(f"{t}  {sender:<10} {msg}" for t, sender, msg in rows)
+
+
 class AI_Agent:
     # 回复长度上下限：全项目只此一处定义，提示词、质检、协议都引用它
     REPLY_MIN = 1      # 下限放到能只说「嗯」：不再逼着模型把话说长
@@ -2441,8 +2503,18 @@ class AI_Agent:
         self.root.title(f"Aster AI - v{APP_VERSION}")
         _set_window_icon(self.root)
 
+        # 启动期先把系统/MOD 的琐碎日志吞进 buffer，预热结束后只吐一行摘要
+        self.boot = BootBuffer()
+        self._boot_quiet = True
+        self._boot_done = False
+        self._boot_t0 = time.time()
+
         self._first_run_note = ensure_home_files()
         self.soul = load_json(SOUL_JSON, DEFAULT_SOUL)
+        # 早期工具把身份牌写成了字典（{"name","base","version"}），正常显示前先压成一行
+        if isinstance(self.soul.get("brain_label"), dict):
+            self.soul["brain_label"] = brain_label(None, self.soul["brain_label"])
+            save_json(SOUL_JSON, self.soul)
         self.memory = load_json(MEMORY_JSON, DEFAULT_MEMORY)
         init_cloud_db()
         migrated = self._migrate()
@@ -2531,6 +2603,15 @@ class AI_Agent:
 
         threading.Thread(target=self.init_env, daemon=True).start()
 
+        if self._first_run_note:
+            self.log("系统", self._first_run_note)
+        if getattr(self, "_warmup_started", False):
+            # 兜底：预热卡住（模型坏、显存不够）也别让界面一直憋着不说话
+            try: self.root.after(120000, self._boot_finish)
+            except Exception: pass
+        else:
+            self._boot_finish()
+
     # ================= 界面 =================
     def _build_ui(self):
         root = self.root
@@ -2561,7 +2642,7 @@ class AI_Agent:
         tools.pack(fill=tk.X, padx=14, pady=(0, 10))
         for text, cmd in (("📖 指令", self.open_cmd_panel), ("⚙ 设置", self.open_set_panel),
                           ("🧩 MOD", self.open_mod_panel), ("引擎", self.restart_btn),
-                          ("✚ 新对话", self.clear_chat)):
+                          ("📋 启动", self.open_boot_panel), ("✚ 新对话", self.clear_chat)):
             self._flat_button(tools, text, cmd).pack(side=tk.LEFT, padx=(0, 6))
         self._toggle(tools, "🐞 调试", self.debug_var, self._on_toggle_debug).pack(side=tk.RIGHT, padx=(6, 0))
         self._toggle(tools, "🔁 降级", self.fallback_var, self.save_fallback).pack(side=tk.RIGHT, padx=(6, 0))
@@ -3951,6 +4032,7 @@ class AI_Agent:
     def _warmup_embedded(self):
         """后台加载模型并跑一次极短的请求，把首条消息的 19s 冷启动挪到启动阶段。"""
         import threading
+        self._warmup_started = True
 
         def run():
             try:
@@ -3959,6 +4041,9 @@ class AI_Agent:
                 file_log("内嵌", f"预热完成 {time.time()-t0:.0f}s")
             except Exception as e:
                 file_log("内嵌", f"预热失败: {e}")
+            finally:
+                # 预热一结束就把启动期的摘要交出来（不管成功失败，界面不能一直憋着）
+                self._ui_call(self._boot_finish)
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -4039,7 +4124,8 @@ class AI_Agent:
                 fallback = "local" if self.soul.get("local_ready") else "cloud"
                 self.soul["active_backend"] = fallback
                 save_json(SOUL_JSON, self.soul)
-                self.backend_var.set(fallback)
+                # init_env 跑在后台线程：Tk 变量只能在主线程动
+                self._ui_call(lambda: self.backend_var.set(fallback))
                 self.log("系统", f"⚠️ 混合模式需要本地与云端同时就绪，已回退到 {fallback}。")
                 active = fallback
                 b = self.soul.get("backends", {}).get(active, {})
@@ -4100,16 +4186,48 @@ class AI_Agent:
             except Exception:
                 pass
 
+    def _boot_swallow(self, sender, msg):
+        """启动期把「系统 / MOD」的过程日志收进 buffer；返回 True 表示这次不显示。"""
+        if not getattr(self, "_boot_quiet", False):
+            return False
+        s = str(sender)
+        if not (s == "系统" or s.startswith("MOD")):
+            return False
+        return self.boot.absorb(s, msg)
+
+    def _boot_finish(self):
+        """预热完成（或超时）时收口：一行摘要 + 启动期的警告补显示。"""
+        if getattr(self, "_boot_done", False):
+            return
+        self._boot_done = True
+        self._boot_quiet = False
+        secs = time.time() - getattr(self, "_boot_t0", time.time())
+        try:
+            mods = len(self.mods.records)
+        except Exception:
+            mods = 0
+        brain = brain_label(self.soul.get("local_base_model"), self.soul.get("brain_label"))
+        brain = brain.split(" · ")[0] if brain else "大脑未装"
+        tail = f" · {mods} 个 MOD" if mods else ""
+        self.log("系统", f"✅ Aster 就绪 · {brain}{tail} · 启动 {secs:.0f}s"
+                         f"（明细见工具栏「📋 启动」）")
+        for _, sender, msg in self.boot.errors:
+            self._append_to_chat(sender, msg)
+
     def log(self, sender, msg):
         file_log(sender, msg)
         if str(sender).startswith("AI"):
             # 调试驱动靠这个取「本轮真实回复」：对话区会被截断，切文本会错位
             self._last_ai = msg
+        if self._boot_swallow(sender, msg):
+            return
         self._ui_call(lambda: self._append_to_chat(sender, msg))
 
     def mod_log(self, sender, msg):
         """MOD 线程写日志：文件直写，界面排队交给主线程。"""
         file_log(sender, msg)
+        if self._boot_swallow(sender, msg):
+            return
         self._ui_call(lambda: self._append_to_chat(sender, msg))
 
     def _log_ui(self, sender, msg):
@@ -5299,6 +5417,34 @@ class AI_Agent:
         self.log("系统", f"📊 训练数据统计\n总计: {total} 条 | 去重后: {uniq} 条\n按后端:\n{bk}")
 
     # ================= 面板 =================
+    def open_boot_panel(self):
+        def build(p):
+            p.configure(bg=UI_BG)
+            top = tk.Frame(p, bg=UI_BG)
+            top.pack(fill=tk.X, padx=14, pady=(12, 6))
+            tk.Label(top, text="启动明细", font=FONT_UI_B, bg=UI_BG, fg=UI_TEXT).pack(side=tk.LEFT)
+            tk.Label(top, text="只在这里留档，对话区不再刷屏",
+                     font=("Microsoft YaHei UI", 8), bg=UI_BG, fg=UI_MUTED).pack(side=tk.LEFT, padx=8)
+
+            body = tk.Text(p, font=FONT_MONO, bg=UI_CARD, fg=UI_TEXT, relief="flat", bd=0,
+                           highlightthickness=1, highlightbackground=UI_LINE, wrap=tk.WORD,
+                           padx=12, pady=10)
+            body.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 8))
+            body.insert("1.0", self.boot.detail_text())
+            body.configure(state="disabled")
+
+            bar = tk.Frame(p, bg=UI_BG)
+            bar.pack(fill=tk.X, padx=14, pady=(0, 12))
+            tk.Button(bar, text="复制", font=FONT_UI_S, bg=UI_CARD, fg=UI_TEXT, relief="flat",
+                      bd=0, padx=14, pady=6, cursor="hand2",
+                      command=lambda: (self.root.clipboard_clear(),
+                                       self.root.clipboard_append(self.boot.detail_text()),
+                                       self.log("系统", "📋 启动明细已复制到剪贴板。"))).pack(side=tk.LEFT)
+            tk.Button(bar, text="关闭", font=FONT_UI_S, bg=UI_ACCENT, fg="#ffffff", relief="flat",
+                      bd=0, padx=14, pady=6, cursor="hand2", command=p.destroy).pack(side=tk.RIGHT)
+
+        return self._singleton_window("_boot_win", "启动明细", "760x460", build)
+
     def open_cmd_panel(self):
         def build(p):
             p.configure(bg=UI_BG)

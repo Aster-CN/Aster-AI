@@ -6,8 +6,9 @@
   assets/AsterAI.ico               16/24/32/48/64/128/256 七帧（PyInstaller 的 exe 图标）
   assets/Aster-ded-transparent.png 同样处理给 Aster 之父的六芒星（署名页用）
 
-小尺寸单独优化：先 8 倍超采样，把接近黑的描边/弯眉压成纯黑再降采样，最后裁得更满
-（留白 4%）。否则 16px 下只有一条灰线，整个图标糊成一团。大尺寸保持原画降采样。
+小尺寸单独优化（2026-11-25 改）：先在目标尺寸上降采样，把变成 1px 灰线的描边按
+亮度压成纯黑、黄面提饱和、虚边清掉——16px 帧也看得出四芒星的形状和黑边。
+（旧做法是 8 倍超采样阶段压黑再降采样，16px 时描边被平均成灰，整个图标只剩一团黄。）
 ico 的每一帧都是这样单独渲染的 PNG（Vista 起支持 PNG 帧），不走 Pillow 自动缩放。
 只依赖 Pillow。用法：python -B tools/make_icons.py
 """
@@ -15,18 +16,20 @@ import io
 import os
 import struct
 
-from PIL import Image, ImageFilter
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "assets")
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 MASTER = 512          # 透明主图边长
-SUPERSAMPLE = 8       # 小尺寸先放大 8 倍再降采样
 WHITE_CUT = 248       # min(r,g,b) >= 这里，全透明
 WHITE_EDGE = 232      # 232~248 之间按比例渐隐，处理抗锯齿边
 PAD_RATIO = 0.04      # 裁边后四周留白，占边长的比例（小一点，图标更饱满）
-DARK_LIMIT = 170      # 亮度低于这里算笔画；≤48 时压成纯黑，小图标才立得住
-SHARP_SIZES = 48      # 这个尺寸及以下才做锐化/压黑，大图保持原画
+RIM_BLACK = 150       # 「描边优先」渲染：亮度低于它直接压成纯黑
+RIM_ALPHA = 90        # alpha 低于它算没画（去掉发虚的半透明边）
+RIM_KEEP = 40         # 降采样后 alpha 低于它的直接清掉
+RIM_SAT = 1.25        # 黄面提饱和，小尺寸才不像脏黄
+RIM_SIZES = 48        # 这个尺寸及以下走「描边优先」而不是直接缩放
 
 
 def _alpha_mask(img):
@@ -62,17 +65,36 @@ def _square(img, side=MASTER):
     return canvas.resize((side, side), Image.LANCZOS)
 
 
+def _rim_boost(master, size):
+    """小尺寸专用：先在目标尺寸上「认」出描边，再把它压成纯黑。
+
+    以前是把 8 倍超采样的图压黑再降采样，16 倍的信息在 LANCZOS 里被平均掉，
+    16px 的帧就只剩一团黄、连黑边都没有（Windows 标题栏/任务栏正是挑 16px）。
+    现在反过来：先降到目标尺寸（此时笔画变成 1px 灰线），凡是「暗」的像素一律
+    压成纯黑、黄面提饱和、透明的虚边清掉——1px 描边能立住，星星形状也就认得出。
+    """
+    im = master.resize((size, size), Image.LANCZOS).convert("RGBA")
+    alpha = im.getchannel("A").point(lambda a: 255 if a > RIM_ALPHA else 0)
+    lum = im.convert("L")
+    dark = lum.point(lambda v: 255 if v < RIM_BLACK else 0)
+    dark = Image.composite(dark, Image.new("L", im.size, 0), alpha)
+    out = Image.composite(Image.new("RGBA", im.size, (0, 0, 0, 255)), im, dark)
+    px = out.load()
+    for y in range(size):
+        for x in range(size):
+            r, g, b, a = px[x, y]
+            if a > RIM_ALPHA and r > 120 and g > 110 and b < 130:      # 黄面
+                px[x, y] = (min(255, int(r * RIM_SAT)), min(255, int(g * RIM_SAT)),
+                            int(b * RIM_SAT), a)
+    out.putalpha(out.getchannel("A").point(lambda v: 0 if v < RIM_KEEP else v))
+    return out
+
+
 def _render(master, size):
-    """按目标尺寸单独渲染：超采样 → 小尺寸压黑笔画并锐化 → 降采样。"""
-    big = master.resize((size * SUPERSAMPLE, size * SUPERSAMPLE), Image.LANCZOS)
-    if size <= SHARP_SIZES:
-        lum = big.convert("L")
-        solid = big.getchannel("A").point(lambda a: 255 if a > 128 else 0)
-        dark = lum.point(lambda v: 255 if v < DARK_LIMIT else 0)
-        dark = Image.composite(dark, Image.new("L", big.size, 0), solid)
-        big = Image.composite(Image.new("RGBA", big.size, (0, 0, 0, 255)), big, dark)
-        big = big.filter(ImageFilter.UnsharpMask(radius=1.2, percent=90, threshold=2))
-    return big.resize((size, size), Image.LANCZOS)
+    """按目标尺寸单独渲染：≤48 走「描边优先」，大尺寸原画降采样。"""
+    if size <= RIM_SIZES:
+        return _rim_boost(master, size)
+    return master.resize((size, size), Image.LANCZOS)
 
 
 def _write_ico(frames, path):

@@ -6,6 +6,9 @@
 
 ### 变化
 
+- **启动不再刷屏**：新增 `BootBuffer`，启动期的「系统 / MOD」过程日志（已启动、SQL 就绪、每个 MOD 的加载/启用说明、内嵌大脑就绪…）先收进缓冲，预热结束后只吐一行 `✅ Aster 就绪 · <身份牌> · N 个 MOD · 启动 Ns`；`⚠️`/`❌`/失败类文字照常当场显示，明细随时可在工具栏「📋 启动」里看。预热卡死时 120 s 兜底收口，不会一直不吭声。
+- **窗口图标改用 ICO**：`_icon_path()` 优先 `assets/AsterAI.ico`（Windows 标题栏、任务栏、Alt-Tab 各取所需尺寸），PNG 只作 `iconphoto` 兜底——此前只挂 PNG，16px 被缩成一团黄、连描边都没有。`tools/make_icons.py` 的小尺寸改「描边优先」渲染（先降到目标尺寸再把 1px 灰线压成纯黑、黄面提饱和），16px 帧从 0 个黑像素变成有清晰黑边，`tests/test_icons.py` 用像素比例钉住。
+- **小 bug 修复**：① `init_env()` 在后台线程里直接 `self.backend_var.set(...)`，跨线程碰 Tk 变量 → 改走 `_ui_call`；② `brain_label()` 收到字典型身份牌时不再 `str(dict)` 原样打印（状态栏此前会显示 `{'name': 'Aster 3.5B', …}`），改为渲染成一行，并在加载灵魂时把旧字典一次性压成字符串。
 - **便携版（不做安装包）**：`tools/make_portable.py` 生成「一个目录点开就能用」的发布形态（`app/` + `engine/` + `data/` + `启动.bat`）；第一次启动由 `ensure_home_files()` 自动补齐灵魂、记忆与 SQL 记忆库，随后预热本地大脑。见 `docs/PORTABLE.md`。
 - **路径可搬移**：soul 里的 `model_path` / `engine_dir` / `brain.engine_dir` 改存**相对 HOME_DIR** 的写法；`apply_brain_paths()` 按「环境变量 → soul → data\engine → app\engine」解析，记的模型找不到时先按 `brain.model` 名字找回并在日志里点明，不再静默退回旧底座。一次性迁移用 `tools/migrate_relative.py`（默认预演，`--apply` 才写，写前备份）。`tools/verify_runtime.py` 新增「[便携]」检查。
 - **旧底座改名**：Qwen2.5 3B 统一叫 `aster-3b-qwen25-legacy.q4_K_M.gguf`，`embedded_model_path()` 只在没有别的模型时才选它。
