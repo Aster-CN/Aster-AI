@@ -25,11 +25,12 @@ MASTER = 512          # 透明主图边长
 WHITE_CUT = 248       # min(r,g,b) >= 这里，全透明
 WHITE_EDGE = 232      # 232~248 之间按比例渐隐，处理抗锯齿边
 PAD_RATIO = 0.04      # 裁边后四周留白，占边长的比例（小一点，图标更饱满）
-RIM_BLACK = 150       # 「描边优先」渲染：亮度低于它直接压成纯黑
-RIM_ALPHA = 90        # alpha 低于它算没画（去掉发虚的半透明边）
-RIM_KEEP = 40         # 降采样后 alpha 低于它的直接清掉
+RIM_BLACK = 190       # 「描边优先」渲染：亮度低于它直接压成纯黑（含抗锯齿的灰边）
+RIM_ALPHA = 70        # alpha 低于它算没画（去掉发虚的半透明边）
+RIM_KEEP = 60         # 降采样后 alpha 低于它的直接清掉
+RIM_HARD = 110        # 再硬切一次 alpha：小尺寸不要「半透明的灰晕」，要么实心要么没有
 RIM_SAT = 1.25        # 黄面提饱和，小尺寸才不像脏黄
-RIM_SIZES = 48        # 这个尺寸及以下走「描边优先」而不是直接缩放
+RIM_SIZES = 128       # 这个尺寸及以下走「描边优先」而不是直接缩放（128 也常常被任务栏/开始菜单挑）
 
 
 def _alpha_mask(img):
@@ -86,7 +87,7 @@ def _rim_boost(master, size):
             if a > RIM_ALPHA and r > 120 and g > 110 and b < 130:      # 黄面
                 px[x, y] = (min(255, int(r * RIM_SAT)), min(255, int(g * RIM_SAT)),
                             int(b * RIM_SAT), a)
-    out.putalpha(out.getchannel("A").point(lambda v: 0 if v < RIM_KEEP else v))
+    out.putalpha(out.getchannel("A").point(lambda v: 0 if v < RIM_KEEP else (255 if v >= RIM_HARD else 0)))
     return out
 
 

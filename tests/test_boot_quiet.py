@@ -85,9 +85,30 @@ class BootQuietTest(unittest.TestCase):
         self.assertEqual(len(self.a.shown), 1)
         sender, msg = self.a.shown[0]
         self.assertEqual(sender, "系统")
-        self.assertIn("Aster 就绪", msg)
+        self.assertIn("Aster 启动成功", msg)
         self.assertIn("3 个 MOD", msg)
-        self.assertIn("启动 12s", msg)
+        self.assertIn("用时 12s", msg)
+        self.assertIn("预热还在后台跑", msg)
+
+    def test_summary_says_ready_when_warmup_done(self):
+        self.a._warmup_done = True
+        self.a._boot_finish()
+        msg = self.a.shown[0][1]
+        self.assertIn("Aster 启动成功", msg)
+        self.assertNotIn("预热还在后台跑", msg)
+
+    def test_user_command_finishes_boot_first(self):
+        """用户在预热完成前就发指令：启动阶段立刻收口，别把反馈吞进 buffer。"""
+        agent = fake_agent()
+        agent.handle_cmd = core.AI_Agent.handle_cmd.__get__(agent, core.AI_Agent)
+        agent.soul["custom_commands"] = {}
+        agent.mods = types.SimpleNamespace(find_command=lambda c: False, commands=lambda: {},
+                                           records=[])
+        agent.handle_cmd("/不存在")
+        self.assertTrue(agent._boot_done)
+        self.assertIn("Aster 启动成功", agent.shown[0][1])
+        agent.log("系统", "📖 帮助已打开。")
+        self.assertIn("帮助已打开", agent.shown[-1][1])
 
     def test_finish_only_once(self):
         self.a._boot_finish()

@@ -210,8 +210,9 @@ def apply_brain_paths(soul=None):
 def import_brain(path, soul=None):
     r"""线下导入本地大脑：接受「引擎目录」或「.gguf 文件」路径。
 
-    引擎目录：须含 llama-server(.exe)，models\ 下有 ≥512 MB 的 .gguf。
-    单个 gguf：写 soul["model_path"]；若同目录已有引擎程序，则顺手指好引擎目录。
+    引擎目录：须含 llama-server(.exe)，模型在 engine\models\ 或与 engine\ 平级的 models\ 下（121 布局）。
+    也给应用根目录（里面有 engine\）：自动往下一层找引擎。
+    单个 gguf：写 soul["model_path"]；旁边/上一层有引擎程序就顺手记好 engine_dir。
     返回 (ok, message)。
     """
     p = os.path.abspath((path or "").strip().strip('"'))
@@ -224,25 +225,43 @@ def import_brain(path, soul=None):
             return False, "这个 gguf 太小（%.1f MB），不像完整模型" % (os.path.getsize(p) / 1048576.0)
         if isinstance(soul, dict):
             soul["model_path"] = rel_to_home(p)
-        return True, "已记住模型文件：" + rel_to_home(p) + "（重启后生效；引擎程序需在 engine_dir 或 ASTER_ENGINE_DIR 里）"
-    # 目录
-    has_server = any(os.path.exists(os.path.join(p, n)) for n in ("llama-server.exe", "llama-server"))
-    models = os.path.join(p, "models")
-    ggufs = []
-    if os.path.isdir(models):
-        ggufs = [os.path.join(models, f) for f in sorted(os.listdir(models)) if f.lower().endswith(".gguf")]
+            # 模型旁边/上一层有引擎程序就顺手记上，省得用户再找一次
+            here = os.path.dirname(p)
+            for cand in (here, os.path.dirname(here), os.path.join(os.path.dirname(here), "engine")):
+                if any(os.path.exists(os.path.join(cand, n)) for n in ("llama-server.exe", "llama-server")):
+                    soul["engine_dir"] = rel_to_home(cand)
+                    break
+        extra = "（引擎目录已顺手指好：%s）" % rel_to_home(soul.get("engine_dir")) if isinstance(soul, dict) and soul.get("engine_dir") else "（引擎程序还没找到，可再用 /导入大脑 指一次引擎目录）"
+        return True, "已记住模型文件：" + rel_to_home(p) + "，重启后生效" + extra
+    # 目录：认三种摆法 —— 引擎目录本身、121 布局（models\ 与 engine\ 平级）、应用根目录（内含 engine\）
+    engine = p
+    server_names = ("llama-server.exe", "llama-server")
+    if not any(os.path.exists(os.path.join(engine, n)) for n in server_names):
+        sub = os.path.join(p, "engine")
+        if any(os.path.exists(os.path.join(sub, n)) for n in server_names):
+            engine = sub
+    has_server = any(os.path.exists(os.path.join(engine, n)) for n in server_names)
     if not has_server:
         return False, "这个目录里没有 llama-server(.exe)，不是引擎目录；也可以直接给一个 .gguf 路径"
+    model_dirs, seen = [], set()
+    for d in (os.path.join(engine, "models"), os.path.join(os.path.dirname(engine), "models")):
+        key = os.path.abspath(d).lower()
+        if key not in seen and os.path.isdir(d):
+            seen.add(key)
+            model_dirs.append(d)
+    ggufs = []
+    for d in model_dirs:
+        ggufs += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.lower().endswith(".gguf")]
     if not ggufs:
-        return False, "引擎目录里没有 models\\*.gguf"
+        return False, "引擎旁边没有 models\\*.gguf（找过：%s）" % "、".join(model_dirs or ["（没有 models 目录）"])
     big = [g for g in ggufs if os.path.getsize(g) >= BRAIN_MIN_BYTES]
     if not big:
         return False, "models 里的 gguf 都太小（%.1f MB）" % (max(os.path.getsize(g) for g in ggufs) / 1048576.0)
     if isinstance(soul, dict):
-        soul["engine_dir"] = rel_to_home(p)
-        prefer = os.path.join(models, EMBEDDED_MODEL_NAME + ".q4_K_M.gguf")
+        soul["engine_dir"] = rel_to_home(engine)
+        prefer = os.path.join(model_dirs[0], EMBEDDED_MODEL_NAME + ".q4_K_M.gguf")
         soul["model_path"] = rel_to_home(prefer if os.path.exists(prefer) else big[0])
-    return True, "已记住引擎目录：%s（模型 %s）" % (rel_to_home(p), os.path.basename(big[0]))
+    return True, "已记住引擎目录：%s（模型 %s）" % (rel_to_home(engine), os.path.basename(big[0]))
 
 
 BRAIN_RULES = (
@@ -318,6 +337,21 @@ def engine_cwd():
 BRAIN_MIN_BYTES = 512 * 1024 * 1024   # 小于 512 MB 的 gguf 不可能是这颗 3B，直接判残缺
 
 
+def brain_title(soul=None):
+    r"""启动摘要用的一句话：按「真的会加载的那个模型文件」说，别照抄灵魂里可能过期的身份牌。"""
+    soul = soul if isinstance(soul, dict) else {}
+    p = embedded_model_path()
+    if p:
+        name = os.path.basename(p)
+        if name == NEXT_BRAIN.get("model") or "next-beta" in name.lower():
+            return (f"{NEXT_BRAIN['name']} v{NEXT_BRAIN['version']}"
+                    f" · powered by {NEXT_BRAIN['base']}")
+        if name.lower().startswith("qwen"):
+            return brain_label(name)
+        return os.path.splitext(name)[0].replace(".q4_K_M", "")
+    return brain_label(soul.get("local_base_model"), soul.get("brain_label"))
+
+
 def brain_status():
     r"""检查「骨架 + 大脑」是否嵌合完整，返回可打印、可判断的状态字典。"""
     srv = embedded_server_path()
@@ -326,7 +360,7 @@ def brain_status():
     if not srv:
         problems.append("缺少引擎程序 llama-server（目录 " + str(ENGINE_DIR) + "）")
     if not mod:
-        problems.append("缺少本地大脑模型 .gguf（目录 " + os.path.join(ENGINE_DIR, "models") + "）")
+        problems.append("缺少本地大脑模型 .gguf（目录 " + ("、".join(_model_dirs()) or os.path.join(ENGINE_DIR, "models")) + "）")
     elif os.path.getsize(mod) < BRAIN_MIN_BYTES:
         problems.append("大脑模型文件过小（" + str(os.path.getsize(mod)) + " 字节），像是残缺的")
     return {"ok": not problems, "engine_dir": ENGINE_DIR, "server": srv, "model": mod, "problems": problems}
@@ -4042,6 +4076,7 @@ class AI_Agent:
             except Exception as e:
                 file_log("内嵌", f"预热失败: {e}")
             finally:
+                self._warmup_done = True
                 # 预热一结束就把启动期的摘要交出来（不管成功失败，界面不能一直憋着）
                 self._ui_call(self._boot_finish)
 
@@ -4143,6 +4178,7 @@ class AI_Agent:
             self.log("系统", "🖥️ 本地未生成，云端也没配置：请 /导入大脑 或到设置里填云端 API。")
 
     def restart_btn(self):
+        self._boot_finish()      # 手动重启引擎也是一次用户动作，过程日志要当场看见
         self.log("系统", "🔄 正在启动引擎..."); self._input_state(False)
         def run():
             kill_ollama()
@@ -4196,22 +4232,34 @@ class AI_Agent:
         return self.boot.absorb(s, msg)
 
     def _boot_finish(self):
-        """预热完成（或超时）时收口：一行摘要 + 启动期的警告补显示。"""
+        """启动阶段收口：一行「启动成功」摘要 + 启动期的警告补显示。
+
+        两个入口：① 预热跑完（正常）；② 用户在预热完成前就开口/点按钮——
+        那时立刻收口，摘要里注明预热还在后台跑，别让人等一堆过程日志。
+        """
         if getattr(self, "_boot_done", False):
             return
         self._boot_done = True
         self._boot_quiet = False
+        boot = getattr(self, "boot", None)
+        if boot is None:      # 冒烟用的桩对象（没有对话区）：只把状态放干净，不打印
+            return
         secs = time.time() - getattr(self, "_boot_t0", time.time())
         try:
             mods = len(self.mods.records)
         except Exception:
             mods = 0
-        brain = brain_label(self.soul.get("local_base_model"), self.soul.get("brain_label"))
-        brain = brain.split(" · ")[0] if brain else "大脑未装"
-        tail = f" · {mods} 个 MOD" if mods else ""
-        self.log("系统", f"✅ Aster 就绪 · {brain}{tail} · 启动 {secs:.0f}s"
-                         f"（明细见工具栏「📋 启动」）")
-        for _, sender, msg in self.boot.errors:
+        brain = brain_title(getattr(self, "soul", None))
+        brain = brain.split(" · ")[0] if brain else ""
+        if not brain or brain.lower().startswith("qwen"):
+            brain = "仅云端"
+        parts = [f"✅ Aster 启动成功 · {brain}"]
+        if mods:
+            parts.append(f"{mods} 个 MOD")
+        parts.append(f"用时 {secs:.0f}s")
+        note = "" if getattr(self, "_warmup_done", False) else "（预热还在后台跑）"
+        self.log("系统", " · ".join(parts) + note + "（明细见工具栏「📋 启动」）")
+        for _, sender, msg in boot.errors:
             self._append_to_chat(sender, msg)
 
     def log(self, sender, msg):
@@ -5030,6 +5078,8 @@ class AI_Agent:
 
     def process(self, text):
         self._last_active = time.time()
+        # 用户已经开口：启动阶段立刻收口，后面的日志一律直接给反馈
+        self._boot_finish()
         try:
             if _is_log_tag_input(text):
                 self.log("系统", "⚠️ 这是日志标签，不是指令。")
@@ -5719,6 +5769,33 @@ class AI_Agent:
                 grid.columnconfigure(1, weight=1)
         self._singleton_window("_win_set", "设置", "560x760", build)
 
+    def toggle_mod(self, mid, parent=None):
+        """启用/停用某个 MOD（面板按钮和自检脚本共用）。返回 (ok, 提示)。"""
+        self._boot_finish()      # 用户在操作 MOD：启动阶段立刻收口，反馈当场可见
+        if self.mods.is_enabled(mid):
+            self.mods.disable(mid)
+            msg = f"⚪ 已停用 {mid}"
+            self.mod_log("MOD", msg)
+            return True, msg
+        ok, err = self.mods.enable(mid)
+        if not ok:
+            self.log("系统", f"❌ 启用失败：{mid} —— {err}")
+            return False, err
+        msg = f"🟢 已启用 {mid}（{len(self.mods.commands())} 条命令可用）"
+        self.mod_log("MOD", msg)
+        return True, msg
+
+    def reload_mod(self, mid):
+        """重新加载某个 MOD（改完代码不用重启 Aster）。返回 (ok, 提示)。"""
+        self._boot_finish()
+        ok, err = self.mods.load(mid)
+        if not ok:
+            self.log("系统", f"❌ 重载失败：{mid} —— {err}")
+            return False, err
+        msg = f"🔄 已重载 {mid}"
+        self.mod_log("MOD", msg)
+        return True, msg
+
     def open_mod_panel(self):
         def build(p):
             p.configure(bg=UI_BG)
@@ -5797,26 +5874,18 @@ class AI_Agent:
                 mid = selected()
                 if not mid:
                     return
-                if self.mods.is_enabled(mid):
-                    self.mods.disable(mid)
-                    self.mod_log("MOD", f"⚪ 已停用 {mid}")
-                else:
-                    ok, err = self.mods.enable(mid)
-                    if not ok:
-                        messagebox.showerror("启用失败", err, parent=p)
-                    else:
-                        self.mod_log("MOD", f"🟢 已启用 {mid}（{len(self.mods.commands())} 条命令可用）")
+                ok, info = self.toggle_mod(mid)
+                if not ok:
+                    messagebox.showerror("启用失败", info, parent=p)
                 refresh()
 
             def reload_one():
                 mid = selected()
                 if not mid:
                     return
-                ok, err = self.mods.load(mid)
+                ok, info = self.reload_mod(mid)
                 if not ok:
-                    messagebox.showerror("重载失败", err, parent=p)
-                else:
-                    self.mod_log("MOD", f"🔄 已重载 {mid}")
+                    messagebox.showerror("重载失败", info, parent=p)
                 refresh()
 
             def open_dir():
@@ -5997,6 +6066,8 @@ class AI_Agent:
         self._rebuild_backend_radios(self._backend_box)
 
     def handle_cmd(self, cmd):
+        # 指令是用户主动动作：先收口启动阶段，再老老实实把每一步都显示出来
+        self._boot_finish()
         parts = cmd.split("：", 1) if "：" in cmd else cmd.split(":", 1)
         main = parts[0].strip()
         arg = parts[1].strip() if len(parts) > 1 else ""
@@ -6128,9 +6199,11 @@ class AI_Agent:
             ok, msg = import_brain(arg, self.soul)
             if ok:
                 save_json(SOUL_JSON, self.soul)
-                self.log("系统", "🧩 " + msg + "\n（重启 AsterAI 后由主体自己拉起本地大脑）")
+                self.log("系统", f"✅ 大脑导入成功：{msg}\n"
+                                 "（重启 AsterAI 后由主体自己拉起；也可以点工具栏「引擎」现在启动）")
             else:
-                self.log("系统", "⚠️ 导入失败：" + msg + "\n用法：/导入大脑：D:\\path\\engine  或  /导入大脑：D:\\path\\model.gguf")
+                self.log("系统", f"❌ 导入失败：{msg}\n"
+                                 "用法：/导入大脑：D:\\path\\engine  或  /导入大脑：D:\\path\\model.gguf")
         elif main == "/mods":
             self.open_mod_panel()
         elif main in self.soul.get("custom_commands", {}):

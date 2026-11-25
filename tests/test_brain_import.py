@@ -78,6 +78,45 @@ class ImportBrainTest(unittest.TestCase):
         ok, _ = core.import_brain(p, {})
         self.assertFalse(ok)
 
+    def test_121_layout_models_beside_engine(self):
+        """121 布局：models\\ 与 engine\\ 平级（运行区就是这样），给 engine 也要能找到模型。"""
+        root = os.path.join(self.tmp, "app121")
+        eng = os.path.join(root, "engine")
+        os.makedirs(eng, exist_ok=True)
+        with open(os.path.join(eng, "llama-server.exe"), "wb") as f:
+            f.write(b"MZ")
+        os.makedirs(os.path.join(root, "models"), exist_ok=True)
+        model = os.path.join(root, "models", "big.q4_K_M.gguf")
+        with open(model, "wb") as f:
+            f.write(b"\0" * 4096)
+        soul = {}
+        ok, msg = core.import_brain(eng, soul)
+        self.assertTrue(ok, msg)
+        self.assertEqual(os.path.abspath(os.path.join(core.HOME_DIR, soul["engine_dir"])),
+                         os.path.abspath(eng))
+        self.assertTrue(soul["model_path"].endswith("big.q4_K_M.gguf"))
+
+    def test_app_root_is_accepted(self):
+        """给应用根目录（里面有 engine\\）也应该能导进来。"""
+        root = os.path.join(self.tmp, "approot")
+        eng = os.path.join(root, "engine")
+        _mk_engine(eng, 4096)
+        soul = {}
+        ok, msg = core.import_brain(root, soul)
+        self.assertTrue(ok, msg)
+        self.assertEqual(os.path.abspath(os.path.join(core.HOME_DIR, soul["engine_dir"])),
+                         os.path.abspath(eng))
+
+    def test_gguf_import_also_records_engine_beside_it(self):
+        eng = os.path.join(self.tmp, "engine4")
+        model = _mk_engine(eng, 4096)
+        soul = {}
+        ok, msg = core.import_brain(model, soul)
+        self.assertTrue(ok, msg)
+        self.assertEqual(os.path.abspath(os.path.join(core.HOME_DIR, soul["engine_dir"])),
+                         os.path.abspath(eng))
+        self.assertIn("引擎目录", msg)
+
 
 class ApplyPathsTest(unittest.TestCase):
     def setUp(self):
