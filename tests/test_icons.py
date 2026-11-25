@@ -74,6 +74,32 @@ class WindowIconTest(unittest.TestCase):
         self.assertTrue(path and os.path.exists(path))
         self.assertEqual(os.path.basename(path), "AsterAI-transparent.png")
 
+    def test_small_ico_frames_are_dib_not_png(self):
+        """小尺寸帧必须是 DIB（BMP）。
+
+        写 PNG 压缩帧时，Windows 的图标解析器根本不认：
+        `new Icon(path, 32, 32)` 直接抛「参数 picture 必须是可用作 Icon 的图片」，
+        桌面与标题栏就显示成一张白图。256 那一档用 PNG 是通用的，其余必须 DIB。
+        """
+        with open(os.path.join(ASSETS, "AsterAI.ico"), "rb") as f:
+            raw = f.read()
+        _reserved, kind, count = struct.unpack("<HHH", raw[:6])
+        self.assertEqual(kind, 1, "不是 ico")
+        pos = 6
+        for _ in range(count):
+            w, _h, _cc, _r, _planes, bpp, size, offset = struct.unpack("<BBBBHHII", raw[pos:pos + 16])
+            pos += 16
+            size_px = w or 256
+            payload = raw[offset:offset + 4]
+            if size_px >= 256:
+                self.assertEqual(payload, b"\x89PNG", "256 帧应为 PNG（体积小、Vista 起通用）")
+                continue
+            self.assertNotEqual(payload, b"\x89PNG",
+                                f"{size_px}px 帧写成了 PNG，Windows 会显示白图标")
+            header_size = struct.unpack("<I", payload)[0]
+            self.assertEqual(header_size, 40, f"{size_px}px 帧不是 BITMAPINFOHEADER")
+            self.assertEqual(bpp, 32, f"{size_px}px 帧位深应为 32")
+
     def test_small_ico_frames_keep_black_outline(self):
         """16px 帧以前一个黑像素都没有（描边被降采样平均掉了），这里钉住。"""
         try:

@@ -98,13 +98,46 @@ def _render(master, size):
     return master.resize((size, size), Image.LANCZOS)
 
 
+def _bmp_frame(im):
+    """把一帧变成 ico 里的「老式」DIB：32bpp XOR 位图 + 1bpp AND 掩码。
+
+    Windows 的资源管理器和任务栏对「PNG 帧」的支持只到 256×256 那一档：
+    16/24/32/48 也用 PNG 压缩帧时，shell 取小图标会拿到空白（桌面上就是白图标）。
+    所以 ≤128 一律写 DIB，只有 256 仍用 PNG（体积小、Vista 起通用）。
+    """
+    w, h = im.size
+    px = im.convert("RGBA").load()
+    xor = bytearray()
+    for y in range(h - 1, -1, -1):            # DIB 自下而上
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            xor += bytes((b, g, r, a))
+    row_bytes = ((w + 31) // 32) * 4          # 1bpp 每行按 4 字节对齐
+    and_mask = bytearray()
+    for y in range(h - 1, -1, -1):
+        row = bytearray(row_bytes)
+        for x in range(w):
+            if px[x, y][3] < 128:             # 透明 → 掩码位 1
+                row[x // 8] |= 0x80 >> (x % 8)
+        and_mask += row
+    header = struct.pack("<IiiHHIIiiII", 40, w, h * 2, 1, 32, 0, len(xor) + len(and_mask),
+                         0, 0, 0, 0)
+    return header + bytes(xor) + bytes(and_mask)
+
+
 def _write_ico(frames, path):
-    """手写 ico：每帧都是独立渲染好的 PNG，不做二次缩放。"""
+    """手写 ico：每帧都是独立渲染好的位图，不做二次缩放。
+
+    ≤128 用 DIB（shell 取小图标不会白屏），256 用 PNG（体积小）。
+    """
     blobs = []
     for size, im in frames:
-        buf = io.BytesIO()
-        im.save(buf, format="PNG", optimize=True)
-        blobs.append((size, buf.getvalue()))
+        if size >= 256:
+            buf = io.BytesIO()
+            im.save(buf, format="PNG", optimize=True)
+            blobs.append((size, buf.getvalue()))
+        else:
+            blobs.append((size, _bmp_frame(im)))
     offset = 6 + 16 * len(blobs)
     header = struct.pack("<HHH", 0, 1, len(blobs))
     entries, data = b"", b""
