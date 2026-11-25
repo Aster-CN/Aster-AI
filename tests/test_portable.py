@@ -121,6 +121,35 @@ class EmbeddedModelPreferenceTest(unittest.TestCase):
         self.assertTrue(got.endswith("qwen25-legacy.q4_K_M.gguf"))
 
 
+class ModelsAndLogsFolderTest(unittest.TestCase):
+    """121 主体只留本体；模型进 models\\、日志进 logs\\（用户的整理要求）。"""
+
+    def test_home_models_wins_over_engine_models(self):
+        base = os.path.join(os.getcwd(), ".testtmp", "portable_home_models")
+        home = os.path.join(base, "home")
+        engine = os.path.join(base, "engine")
+        _touch(os.path.join(home, "models", "aster-3b-next-beta.q4_K_M.gguf"), 64 * 1024)
+        _touch(os.path.join(engine, "models", "aster-3b-next-beta.q4_K_M.gguf"), 64 * 1024)
+        with mock.patch.object(core, "HOME_DIR", home), \
+             mock.patch.object(core, "ENGINE_DIR", engine), \
+             mock.patch.object(core, "BRAIN_MIN_BYTES", 1024), \
+             mock.patch.object(core, "_MODEL_OVERRIDE", {"path": None}):
+            got = core.embedded_model_path()
+        self.assertEqual(os.path.dirname(os.path.dirname(got)), home, got)
+        self.assertIn(os.path.join("home", "models"), got)
+
+    def test_logs_dir_created_next_to_data(self):
+        import uuid
+        home = os.path.join(os.getcwd(), ".testtmp", "portable_logs_" + uuid.uuid4().hex[:8])
+        os.makedirs(home, exist_ok=True)
+        with mock.patch.object(core, "HOME_DIR", home):
+            d = core._logs_dir()
+        self.assertEqual(d, os.path.join(home, "logs"))
+        self.assertTrue(os.path.isdir(d))
+        self.assertEqual(os.path.basename(core.LOG_PATH), "agent.log")
+        self.assertEqual(os.path.basename(os.path.dirname(core.LOG_PATH)), "logs")
+
+
 class FirstRunTest(unittest.TestCase):
     def test_creates_missing_data_files(self):
         import uuid

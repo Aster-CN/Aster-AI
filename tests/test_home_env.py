@@ -79,7 +79,7 @@ class HomeEnvTest(unittest.TestCase):
         info = probe()
         self.assertEqual(info["home"], info["app"])
         self.assertEqual(info["soul"], os.path.join(info["app"], "aster_soul.json"))
-        self.assertEqual(info["log"], os.path.join(info["app"], "agent.log"))
+        self.assertEqual(info["log"], os.path.join(info["app"], "logs", "agent.log"))
         self.assertEqual(info["engine"], os.path.join(info["app"], "engine"))
 
     def test_aster_home_moves_all_data(self):
@@ -87,7 +87,7 @@ class HomeEnvTest(unittest.TestCase):
         info = probe(ASTER_HOME=home)
         self.assertEqual(info["home"], home)
         pairs = (("soul", "aster_soul.json"), ("memory", "aster_memory.json"),
-                 ("db", "aster_cloud.db"), ("log", "agent.log"),
+                 ("db", "aster_cloud.db"), ("log", os.path.join("logs", "agent.log")),
                  ("train", "training_data.jsonl"))
         for key, name in pairs:
             self.assertEqual(info[key], os.path.join(home, name))

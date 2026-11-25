@@ -21,7 +21,19 @@ SOUL_JSON = os.path.join(HOME_DIR, "aster_soul.json")
 MEMORY_JSON = os.path.join(HOME_DIR, "aster_memory.json")
 CLOUD_DB = os.path.join(HOME_DIR, "aster_cloud.db")
 MODEFILE_PATH = os.path.join(HOME_DIR, "Modelfile.aster")
-LOG_PATH = os.path.join(HOME_DIR, "agent.log")
+
+
+def _logs_dir():
+    """日志统一放 <HOME>\\logs；建不出来就退回 HOME（只读目录下也不至于崩）。"""
+    d = os.path.join(HOME_DIR, "logs")
+    try:
+        os.makedirs(d, exist_ok=True)
+        return d
+    except OSError:
+        return HOME_DIR
+
+
+LOG_PATH = os.path.join(_logs_dir(), "agent.log")
 TRAIN_JSONL = os.path.join(HOME_DIR, "training_data.jsonl")
 LOG_MAX_LINES = 4000
 LOG_KEEP_LINES = 2000
@@ -212,25 +224,39 @@ def embedded_server_path():
     return None
 
 
+def _model_dirs():
+    """找 gguf 的目录：先 <HOME>\models（121-BM 的「模型」独立文件夹），再 engine\models。"""
+    out = []
+    home_models = os.path.join(HOME_DIR, "models")
+    if os.path.isdir(home_models):
+        out.append(home_models)
+    d = os.path.join(ENGINE_DIR, "models")
+    if os.path.isdir(d):
+        out.append(d)
+    return out
+
+
 def embedded_model_path():
-    r"""优先灵魂里导入的 gguf，其次 engine\models 下的 Aster 3B，再次任意 .gguf。"""
+    r"""优先灵魂里导入的 gguf，其次 models\ 与 engine\models 下的 Aster 3B，再次任意 .gguf。"""
     ov = _MODEL_OVERRIDE or {}      # 可能被外部置空（测试/旧宿主），不能假定是 dict
     path = ov.get("path") if isinstance(ov, dict) else None
     if path and os.path.exists(path):
         return path
-    d = os.path.join(ENGINE_DIR, "models")
-    if not os.path.isdir(d):
+    dirs = _model_dirs()
+    if not dirs:
         return None
-    prefer = os.path.join(d, EMBEDDED_MODEL_NAME + ".q4_K_M.gguf")
-    if os.path.exists(prefer):
-        return prefer
-    ggufs = [f for f in sorted(os.listdir(d)) if f.lower().endswith(".gguf")]
+    for d in dirs:
+        prefer = os.path.join(d, EMBEDDED_MODEL_NAME + ".q4_K_M.gguf")
+        if os.path.exists(prefer):
+            return prefer
     # 旧底座（Qwen/legacy）只在没有别的模型时才用，且要记进日志——便携版里两者可能同目录
-    fresh = [f for f in ggufs if not any(h in f.lower() for h in LEGACY_HINTS)]
-    for f in (fresh or ggufs):
-        p = os.path.join(d, f)
-        if os.path.getsize(p) >= BRAIN_MIN_BYTES:
-            return p
+    for d in dirs:
+        ggufs = [f for f in sorted(os.listdir(d)) if f.lower().endswith(".gguf")]
+        fresh = [f for f in ggufs if not any(h in f.lower() for h in LEGACY_HINTS)]
+        for f in (fresh or ggufs):
+            p = os.path.join(d, f)
+            if os.path.getsize(p) >= BRAIN_MIN_BYTES:
+                return p
     return None
 
 
@@ -514,7 +540,7 @@ def start_embedded(timeout=180):
 
 
 # 引擎目录可以只读：pid 和引擎日志属于运行状态，放数据目录（HOME），不往引擎目录里写。
-PID_FILE = os.path.join(HOME_DIR, "llama-server.pid")
+PID_FILE = os.path.join(_logs_dir(), "llama-server.pid")
 
 
 def _pid_alive(pid):
@@ -687,7 +713,7 @@ def _spawn_embedded(ctx_size, ngl, timeout):
     import threading as _th
     exe, model = embedded_server_path(), embedded_model_path()
     port = _pick_free_port()
-    log_path = os.path.join(HOME_DIR, "llama-server.log")
+    log_path = os.path.join(_logs_dir(), "llama-server.log")
     try:
         logf = open(log_path, "a", encoding="utf-8", errors="replace")
         logf.write(f"\n===== {get_real_time()} ctx={ctx_size} ngl={ngl} port={port} =====\n")
