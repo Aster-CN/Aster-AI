@@ -43,7 +43,8 @@ class ImportBrainTest(unittest.TestCase):
         soul = {}
         ok, msg = core.import_brain(eng, soul)
         self.assertTrue(ok, msg)
-        self.assertEqual(soul["engine_dir"], os.path.abspath(eng))
+        self.assertEqual(os.path.abspath(os.path.join(core.HOME_DIR, soul["engine_dir"])),
+                         os.path.abspath(eng))   # 便携版：可写相对 HOME_DIR 的路径
         self.assertTrue(soul["model_path"].endswith(".gguf"))
 
     def test_gguf_file_is_accepted(self):
@@ -52,7 +53,8 @@ class ImportBrainTest(unittest.TestCase):
         soul = {}
         ok, msg = core.import_brain(model, soul)
         self.assertTrue(ok, msg)
-        self.assertEqual(soul["model_path"], os.path.abspath(model))
+        self.assertEqual(os.path.abspath(os.path.join(core.HOME_DIR, soul["model_path"])),
+                         os.path.abspath(model))  # 便携版：可写相对路径
 
     def test_tiny_gguf_is_rejected(self):
         eng = os.path.join(self.tmp, "engine3")

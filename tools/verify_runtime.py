@@ -161,6 +161,23 @@ def main():
             bad.append("身份回答不含 Aster")
 
     print("-" * 56)
+    # 便携性：soul 里不能留绝对路径，否则整目录拷走会找不到模型（还可能静默退回旧底座）
+    portable_bad = []
+    for key in ("model_path", "engine_dir"):
+        v = (soul.get(key) or "").strip()
+        if v and os.path.isabs(v):
+            portable_bad.append("%s 是绝对路径：%s" % (key, v))
+    bi = soul.get("brain") or {}
+    if (bi.get("engine_dir") or "").strip() and os.path.isabs(bi["engine_dir"]):
+        portable_bad.append("brain.engine_dir 是绝对路径：%s" % bi["engine_dir"])
+    if portable_bad:
+        print("[便携] ⚠️ 仍不可搬移：")
+        for b in portable_bad:
+            print("  -", b)
+        bad.extend("不可搬移：" + b for b in portable_bad)
+    else:
+        print("[便携] ✅ soul 里没有绝对路径（整目录可拷走）")
+
     if bad:
         print("结论：❌ 不完整")
         for b in bad:

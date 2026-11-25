@@ -82,11 +82,40 @@ _EMBEDDED = {"proc": None, "port": None, "model": None}
 _MODEL_OVERRIDE = {"path": None}
 
 
+def rel_to_home(path):
+    r"""能放进 HOME_DIR 的路径就写成相对路径 —— 便携版整目录拷走仍然有效。"""
+    try:
+        p, h = os.path.abspath(path), os.path.abspath(HOME_DIR)
+        if os.path.commonpath([p, h]) == h:
+            return os.path.relpath(p, h)
+    except Exception:
+        pass
+    return path
+
+
+def resolve_home_path(p):
+    r"""相对路径按 HOME_DIR → APP_DIR 顺序解析；绝对路径原样返回。"""
+    p = (p or "").strip().strip('"')
+    if not p:
+        return ""
+    if os.path.isabs(p):
+        return os.path.abspath(p)
+    for base in (HOME_DIR, APP_DIR):
+        cand = os.path.abspath(os.path.join(base, p))
+        if os.path.exists(cand):
+            return cand
+    return os.path.abspath(os.path.join(HOME_DIR, p))
+
+
+LEGACY_HINTS = ("qwen", "legacy", "v1.0.0.q4")     # 旧底座的命名特征，回落时要点명出来
+
+
 def apply_brain_paths(soul=None):
     r"""把灵魂里记的「线下导入的大脑」应用到全局路径，返回要记的日志行。
 
     优先级：ASTER_ENGINE_DIR（环境变量，最高）> soul["engine_dir"] > 默认布局。
-    soul["model_path"] 可以单独指定 gguf（引擎目录只放 llama-server 的情况）。
+    路径可以是相对 HOME_DIR 的（便携版），也可以是绝对路径（老配置）。
+    soul["brain"]["model"] 是上次绑定的大脑文件名：优先按名字找，找不到同一颗就不再乱回退。
     """
     global ENGINE_DIR
     if not isinstance(soul, dict):
@@ -96,18 +125,32 @@ def apply_brain_paths(soul=None):
         except Exception:
             soul = {}
     notes = []
-    env_engine = (os.environ.get("ASTER_ENGINE_DIR") or "").strip()
-    ed = (soul.get("engine_dir") or "").strip()
+    env_engine = resolve_home_path(os.environ.get("ASTER_ENGINE_DIR") or "")
+    ed = resolve_home_path(soul.get("engine_dir") or "")
     if env_engine and os.path.isdir(env_engine):
-        ENGINE_DIR = os.path.abspath(env_engine)
+        ENGINE_DIR = env_engine
         notes.append("🔌 引擎目录（环境变量）：" + ENGINE_DIR)
     elif ed and os.path.isdir(ed):
-        ENGINE_DIR = os.path.abspath(ed)
+        ENGINE_DIR = ed
         notes.append("🔌 引擎目录（灵魂记忆）：" + ENGINE_DIR)
-    mp = (soul.get("model_path") or "").strip()
-    _MODEL_OVERRIDE["path"] = os.path.abspath(mp) if (mp and os.path.isfile(mp)) else None
+
+    mp = resolve_home_path(soul.get("model_path") or "")
+    _MODEL_OVERRIDE["path"] = mp if (mp and os.path.isfile(mp)) else None
     if _MODEL_OVERRIDE["path"]:
         notes.append("🧩 模型文件（灵魂记忆）：" + _MODEL_OVERRIDE["path"])
+    elif mp:
+        # 记住的模型找不到了：按上次绑定的文件名在 models 里再找一次
+        want = ((soul.get("brain") or {}).get("model") or "").strip()
+        models = os.path.join(ENGINE_DIR, "models")
+        if want and os.path.isdir(models):
+            cand = os.path.join(models, want)
+            if os.path.isfile(cand):
+                _MODEL_OVERRIDE["path"] = cand
+                notes.append("🧩 模型按名字找回：" + cand)
+            else:
+                notes.append("⚠️ 灵魂记的模型不见了（%s），按引擎目录里的模型继续" % want)
+        else:
+            notes.append("⚠️ 灵魂记的模型不见了（%s），按引擎目录里的模型继续" % mp)
     return notes
 
 
@@ -127,8 +170,8 @@ def import_brain(path, soul=None):
         if os.path.getsize(p) < BRAIN_MIN_BYTES:
             return False, "这个 gguf 太小（%.1f MB），不像完整模型" % (os.path.getsize(p) / 1048576.0)
         if isinstance(soul, dict):
-            soul["model_path"] = p
-        return True, "已记住模型文件：" + p + "（重启后生效；引擎程序需在 engine_dir 或 ASTER_ENGINE_DIR 里）"
+            soul["model_path"] = rel_to_home(p)
+        return True, "已记住模型文件：" + rel_to_home(p) + "（重启后生效；引擎程序需在 engine_dir 或 ASTER_ENGINE_DIR 里）"
     # 目录
     has_server = any(os.path.exists(os.path.join(p, n)) for n in ("llama-server.exe", "llama-server"))
     models = os.path.join(p, "models")
@@ -143,10 +186,10 @@ def import_brain(path, soul=None):
     if not big:
         return False, "models 里的 gguf 都太小（%.1f MB）" % (max(os.path.getsize(g) for g in ggufs) / 1048576.0)
     if isinstance(soul, dict):
-        soul["engine_dir"] = p
+        soul["engine_dir"] = rel_to_home(p)
         prefer = os.path.join(models, EMBEDDED_MODEL_NAME + ".q4_K_M.gguf")
-        soul["model_path"] = prefer if os.path.exists(prefer) else big[0]
-    return True, "已记住引擎目录：%s（模型 %s）" % (p, os.path.basename(big[0]))
+        soul["model_path"] = rel_to_home(prefer if os.path.exists(prefer) else big[0])
+    return True, "已记住引擎目录：%s（模型 %s）" % (rel_to_home(p), os.path.basename(big[0]))
 
 
 BRAIN_RULES = (
@@ -181,9 +224,13 @@ def embedded_model_path():
     prefer = os.path.join(d, EMBEDDED_MODEL_NAME + ".q4_K_M.gguf")
     if os.path.exists(prefer):
         return prefer
-    for f in sorted(os.listdir(d)):
-        if f.lower().endswith(".gguf"):
-            return os.path.join(d, f)
+    ggufs = [f for f in sorted(os.listdir(d)) if f.lower().endswith(".gguf")]
+    # 旧底座（Qwen/legacy）只在没有别的模型时才用，且要记进日志——便携版里两者可能同目录
+    fresh = [f for f in ggufs if not any(h in f.lower() for h in LEGACY_HINTS)]
+    for f in (fresh or ggufs):
+        p = os.path.join(d, f)
+        if os.path.getsize(p) >= BRAIN_MIN_BYTES:
+            return p
     return None
 
 
@@ -240,7 +287,7 @@ def bind_brain(soul, st=None):
         return []
     fp = brain_fingerprint(st.get("model"), deep=False)
     old = dict(soul.get("brain") or {})
-    soul["brain"] = dict(fp, engine_dir=st.get("engine_dir"),
+    soul["brain"] = dict(fp, engine_dir=rel_to_home(st.get("engine_dir") or ""),
                          server=os.path.basename(st.get("server") or ""))
     notes = []
     if old.get("size") and fp.get("size") and old["size"] != fp["size"]:
@@ -1089,6 +1136,34 @@ def _open_path(path):
         else: subprocess.Popen(["xdg-open", path])
     except Exception as e:
         file_log("打开文件", f"失败: {e}")
+
+def ensure_home_files():
+    r"""便携版「第一次点开就能用」：缺哪份数据就补哪份，不覆盖已有的。
+
+    只补骨架的三份文件（灵魂 JSON、本地记忆 JSON、SQL 记忆库），不碰模型与引擎。
+    返回一句给日志的说明；已经是完整数据时返回空串。
+    """
+    made = []
+    try:
+        if not os.path.exists(SOUL_JSON):
+            soul = dict(DEFAULT_SOUL)
+            soul["active_backend"] = "local"
+            save_json(SOUL_JSON, soul)
+            made.append("soul")
+        if not os.path.exists(MEMORY_JSON):
+            save_json(MEMORY_JSON, dict(DEFAULT_MEMORY))
+            made.append("memory")
+        if not os.path.exists(CLOUD_DB):
+            init_cloud_db()
+            made.append("db")
+    except Exception as e:
+        file_log("首次初始化", f"失败: {e}")
+        return ""
+    if made:
+        file_log("首次初始化", "已建立 data 目录里的 " + " / ".join(made))
+        return "🌱 首次启动：已初始化 " + " / ".join(made) + "（灵魂、记忆、SQL 记忆库）"
+    return ""
+
 
 def init_cloud_db():
     try:
@@ -2252,6 +2327,7 @@ class AI_Agent:
         self.root.title(f"Aster AI - v{APP_VERSION}")
         _set_window_icon(self.root)
 
+        self._first_run_note = ensure_home_files()
         self.soul = load_json(SOUL_JSON, DEFAULT_SOUL)
         self.memory = load_json(MEMORY_JSON, DEFAULT_MEMORY)
         init_cloud_db()
@@ -5810,6 +5886,8 @@ class AI_Agent:
 
 if __name__ == "__main__":
     _enable_dpi()
+    # 便携版：第一次点开就把骨架的三份数据补上，之后再检查大脑
+    ensure_home_files()
     # 死代码原则：缺脑也让本体启动（界面可用、可线下导入大脑、也可切云端）；
     # 只有设 ASTER_STRICT_121BM=1 时 require_brain 才抛 SystemExit(2)。
     _st = require_brain(strict=False)
