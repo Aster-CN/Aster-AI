@@ -17,7 +17,7 @@
     python tools/aster_dev.py --batch cases.json --json
 
     # 用本地运行目录的配置和 MOD（只读用的临时副本请自行备份）
-    python tools/aster_dev.py --home "D:\\Aster_AI\\Aster_AI-code" --msg "北京天气"
+    python tools/aster_dev.py --home "D:\\AsterAI" --msg "北京天气"
 
     # 只检查 MOD 能否加载、钩子是否齐全
     python tools/aster_dev.py --check

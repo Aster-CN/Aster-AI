@@ -13,12 +13,12 @@
 
   # 跑一轮（harvest -> build -> train -> gguf -> eval -> gate -> registry）
   python -B tools/selfboot.py round --name r1 \
-      --home D:\\Aster_AI\\Aster_AI-code \
-      --own-db D:\\Aster_AI\\Aster_AI-code\\aster_cloud.db \
-      --legacy D:\\Aster_AI\\Aster_AI-code\\training_data.jsonl \
+      --home D:\\AsterAI \
+      --own-db D:\\AsterAI\\aster_cloud.db \
+      --legacy D:\\AsterAI\\training_data.jsonl \
       --anchors D:\\office\\_train\\anchors_v2.jsonl D:\\office\\_train\\anchors_l0.jsonl D:\\office\\_train\\anchors_l1.jsonl \
       --init-lora D:\\Aster_AI\\train-out\\aster-3b\\adapter \
-      --champion D:\\Aster_AI\\Aster_AI-code\\engine\\models\\aster-3b-v1.0.0.q4_K_M.gguf \
+      --champion D:\\AsterAI\\engine\\models\\aster-3b-v1.0.0.q4_K_M.gguf \
       --lr 5e-6
 
   # 单独几个步骤也可以

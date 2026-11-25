@@ -14,7 +14,7 @@ import sys
 import time
 import urllib.request
 
-RUN_DIR = r"D:\Aster_AI\Aster_AI-code"
+RUN_DIR = r"D:\AsterAI"
 DB = os.path.join(RUN_DIR, "aster_cloud.db")
 SOUL = os.path.join(RUN_DIR, "aster_soul.json")
 MEM = os.path.join(RUN_DIR, "aster_memory.json")

@@ -19,7 +19,7 @@ GGUF = os.path.join(ROOT, "aster-3b-f16.gguf")
 CONVERT = r"D:\Aster_AI\llama.cpp\convert_hf_to_gguf.py"
 OLLAMA = r"D:\Aster_AI\ollama\ollama.exe"
 MODEL = "aster:3b-v1.0.0"
-SOUL = r"D:\Aster_AI\Aster_AI-code\aster_soul.json"
+SOUL = r"D:\AsterAI\aster_soul.json"
 PY = sys.executable
 
 RULES = (

@@ -5,7 +5,7 @@
 
 用法：
     python -B tools/audit_contamination.py                 # 审计脚本所在目录（=home）
-    python -B tools/audit_contamination.py --home D:\\Aster_AI\\Aster_AI-code
+    python -B tools/audit_contamination.py --home D:\\AsterAI
     python -B tools/audit_contamination.py --json report.json --samples 3
 """
 import argparse

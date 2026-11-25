@@ -15,7 +15,7 @@ r"""Aster 目录整理：只清「可再生」的东西，数据和备份一律�
 
     python -B tools\\tidy.py --root D:\\office\\AsterAI              # 预演
     python -B tools\\tidy.py --root D:\\office\\AsterAI --apply
-    python -B tools\\tidy.py --root D:\\Aster_AI\\Aster_AI-code --apply
+    python -B tools\\tidy.py --root D:\\AsterAI --apply
 """
 import argparse
 import os

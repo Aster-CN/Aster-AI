@@ -5,7 +5,7 @@
 ## 目标结构
 
 ```
-D:\Aster_AI\Aster_AI-code\
+D:\AsterAI\
   ── 121 主体（文件夹外，只有这些）──
   agent_gui.py            1 个 Python 主体
   aster_soul.json         灵魂

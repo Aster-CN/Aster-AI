@@ -15,7 +15,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 BASE = r"D:\Aster_AI\models\qwen2.5-3b-instruct"
 ADAPTER = r"D:\Aster_AI\train-out\aster-3b\adapter"
-MEMORY = r"D:\Aster_AI\Aster_AI-code\aster_memory.json"
+MEMORY = r"D:\AsterAI\aster_memory.json"
 PROMPTS = ["你是谁", "Aster", "今天有点累", "晚安"]
 
 

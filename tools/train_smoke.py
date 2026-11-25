@@ -17,7 +17,7 @@ from transformers import (AutoModelForCausalLM, AutoTokenizer, DataCollatorForSe
                           Trainer, TrainingArguments)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = os.path.join(r"D:\Aster_AI\Aster_AI-code", "training_data.jsonl")
+DATA = os.path.join(r"D:\AsterAI", "training_data.jsonl")
 
 
 def load_rows(path, limit=0):

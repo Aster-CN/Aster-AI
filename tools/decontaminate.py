@@ -7,8 +7,8 @@
     training_data.jsonl.bak-decon-YYYYmmdd_HHMMSS
 
 用法：
-    python -B tools/decontaminate.py --home D:\\Aster_AI\\Aster_AI-code
-    python -B tools/decontaminate.py --home D:\\Aster_AI\\Aster_AI-code --apply
+    python -B tools/decontaminate.py --home D:\\AsterAI
+    python -B tools/decontaminate.py --home D:\\AsterAI --apply
     python -B tools/decontaminate.py --home ... --drop-question --drop-engineer
 """
 import argparse

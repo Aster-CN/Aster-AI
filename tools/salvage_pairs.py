@@ -13,8 +13,8 @@ import json
 import re
 import sqlite3
 
-DEFAULT_SRC = r"D:\Aster_AI\Aster_AI-code\aster_cloud.db"
-DEFAULT_PERSONA = r"D:\Aster_AI\Aster_AI-code\aster_memory.json"
+DEFAULT_SRC = r"D:\AsterAI\aster_cloud.db"
+DEFAULT_PERSONA = r"D:\AsterAI\aster_memory.json"
 
 BAD_AI = [
     "用户:", "AI:", "【", "】", "```", "1.", "2.", "3.", "- ", "* ",

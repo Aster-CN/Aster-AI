@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-RUN_DIR = r"D:\Aster_AI\Aster_AI-code"
+RUN_DIR = r"D:\AsterAI"
 DB = os.path.join(RUN_DIR, "aster_cloud.db")
 MEM = os.path.join(RUN_DIR, "aster_memory.json")
 OLLAMA = "http://127.0.0.1:11434/api/chat"

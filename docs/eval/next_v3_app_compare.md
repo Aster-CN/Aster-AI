@@ -3,7 +3,7 @@
 日期：2026-11-22 12:00–12:15
 装置：两个影子 home（`D:\office\_cmp_v1`、`D:\office\_cmp_v3`，同一份运行区数据 + 工作区代码，
 `active_backend=hybrid`、`hybrid_strategy=protocol`）；引擎分别指向
-`D:\Aster_AI\Aster_AI-code\engine`（v1）与 `D:\office\_eng3`（v3 模型改名成 `aster-3b-v1.0.0.q4_K_M.gguf`）。
+`D:\AsterAI\engine`（v1）与 `D:\office\_eng3`（v3 模型改名成 `aster-3b-v1.0.0.q4_K_M.gguf`）。
 
 ## 一、60 题技能集（大多被确定性作答接走）
 

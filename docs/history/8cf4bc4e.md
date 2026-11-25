@@ -40,13 +40,13 @@ v1.0.3-beta 已完成并提交到本地 `main`。先说两个仓库的现实情�
 很好，下一步很简单，更新本体接口兼容性，防止mod使用失败，随后确认稳定可用后覆盖本地，本地地址为D:\AsterAI\AsterAI-code
 
 **Aster** · 11-18 12:15
-现在清楚了：你本地 `D:\Aster_AI\Aster_AI-code` 里已有一套**自己的旧插件接口**（`mods/*.py` + `handle_command`/`on_load`/`get_description`），`web_search_mod.py` 就是照那套写的。我新做的 MOD 系统目前只认 `mods/<id>/manifest.json`，直接覆盖会让它加载不到 —— 这就是要补的兼容性。
+现在清楚了：你本地 `D:\AsterAI` 里已有一套**自己的旧插件接口**（`mods/*.py` + `handle_command`/`on_load`/`get_description`），`web_search_mod.py` 就是照那套写的。我新做的 MOD 系统目前只认 `mods/<id>/manifest.json`，直接覆盖会让它加载不到 —— 这就是要补的兼容性。
 
 **Aster** · 11-18 12:18
 现在把仓库内容部署到本地运行目录（会先备份原文件，再覆盖代码，不动你的数据与旧插件）。
 
 **Aster** · 11-18 12:40
-兼容层已做完，并且已经覆盖到本地运行目录 `D:\Aster_AI\Aster_AI-code`（你写的 `D:\AsterAI\AsterAI-code` 不存在，实际路径是 `D:\Aster_AI\Aster_AI-code`）。
+兼容层已做完，并且已经覆盖到本地运行目录 `D:\AsterAI`（你写的 `D:\AsterAI\AsterAI-code` 不存在，实际路径是 `D:\AsterAI`）。
 
 ## 关键发现
 
@@ -258,7 +258,7 @@ python tools/aster_dev.py --check
 python tools/aster_dev.py --msg "看看今天的新闻" --trace
 
 # 接你的正式实例（复制一份到 .devhome 调试，原件不动）
-python tools/aster_dev.py --clone-home "D:\Aster_AI\Aster_AI-code" --m …
+python tools/aster_dev.py --clone-home "D:\AsterAI" --m …
 
 **人** · 11-18 17:22
 不动仓库了，挑战，你最高只可以使用￥2.92的token额度，优化好AsterAI，使用越少但优秀越好
@@ -393,7 +393,7 @@ LoRA 训崩了（输出全是 `@`）——fp16 + 0.5B + 197 条样本不稳。�
 | **7B / 8B** | ~4. …
 
 **人** · 11-18 20:09
-测试结果收到，但7B明显太大，看看3，4，5有没有，随后整理一下D:\Aster_AI\Aster_AI-code,它看起来太乱了（注意！git-code是git的文件夹！）
+测试结果收到，但7B明显太大，看看3，4，5有没有，随后整理一下D:\AsterAI,它看起来太乱了（注意！git-code是git的文件夹！）
 
 **Aster** · 11-18 20:49
 检查完了，两件事都有结论。
@@ -531,7 +531,7 @@ GitHub 9615066..7956e45  main -> main   + [new tag] v1.0.5-beta
 
 ## 本体（运行目录）
 
-`D:\Aster_AI\Aster_AI-code\agent_gui.py` 已更新为 v1.0.5-beta，与仓库**同一个文件**（SHA1 都是 `F9FC00B2`）。启动后标题会显示 `Aster AI - v1.0.5-beta`，和刚推上去的标签一致。
+`D:\AsterAI\agent_gui.py` 已更新为 v1.0.5-beta，与仓库**同一个文件**（SHA1 都是 `F9FC00B2`）。启动后标题会显示 `Aster AI - v1.0.5-beta`，和刚推上去的标签一致。
 
 ## 附件（打包产物）
 
@@ -604,7 +604,7 @@ This repository has a Hindsight memory + pages (curated, continuously-updated pa
 
 ## 已稳定
 - **代码**：v1.0.5-beta 已推送到 Gitee 和 GitHub（`7956e45`，标签 `v1.0.5-beta`）
-- **本地运行目录**：`D:\Aster_AI\Aster_AI-code`，混合模式（`aster:b3` 主讲 + 云端辅助），联网 MOD 已升到 `net_read 0.3.0`
+- **本地运行目录**：`D:\AsterAI`，混合模式（`aster:b3` 主讲 + 云端辅助），联网 MOD 已升到 `net_read 0.3.0`
 - **新 MOD 仓**：`aster-mods` 本地已提交（`4384877`），尚未配置远端仓库
 
 ## 尚未完成的小项
@@ -817,7 +817,7 @@ Reminder — this repo's Hindsight tools are available; call them at the right m
 **AsterAI 第一步改关键词检索：已完成并上线**
 - `_keyword_query()` 会去掉「帮我查查」「我想知道」这类口水词和标点，把文本截到 40 字；`soul.mod_query_trim` 的默认值从 `True` 改成 `"keyword"`，只有写成 `"model"` 才调用模型，写成 `False` 时关闭。第二、三步（联网搜索、模型检查）没有改动。
 - 实测 `帮我查查知乎上今天S16决赛的赛程？` → `知乎上今天S16决赛的赛程`；`那谁赢了` 原样保留。
-- 仓库和运行目录 `D:\Aster_AI\Aster_AI-code` 都跑过 126 例测试，全部通过；提交为 `23bdd68`。重启即可生效。
+- 仓库和运行目录 `D:\AsterAI` 都跑过 126 例测试，全部通过；提交为 `23bdd68`。重启即可生效。
 
 **DSH Mod 的 bug：已经定位到具体位置**
 
@@ -908,7 +908,7 @@ Mod 界面已经改完，页面文案与实际情况对齐：
 
 | 项 | 状态 |
 |---|---|
-| AsterAI 第一步关键词检索 | 完成，126 例测试过，已部署 `D:\Aster_AI\Aster_AI-code`，提交 `23bdd68` |
+| AsterAI 第一步关键词检索 | 完成，126 例测试过，已部署 `D:\AsterAI`，提交 `23bdd68` |
 | Mod 拉起设置窗口 …
 
 **人** · 11-19 15:57
@@ -999,7 +999,7 @@ Mod 界面已经改完，页面文案与实际情况对齐：
 | `python -m py_compile agent_gui.py` | 通过 |
 | `python -m unittest discover -s tests` | **126 例全过**（0.46 秒） |
 | mods 内所有 `.py` 编译 | 通过 |
-| 仓库 ↔ 运行目录 `D:\Aster_AI\Aster_AI-code` | `agent_gui.py`、`net_read`、`web_bridge.py` 哈希**完全一致** |
+| 仓库 ↔ 运行目录 `D:\AsterAI` | `agent_gui.py`、`net_read`、`web_bridge.py` 哈希**完全一致** |
 | 版本号一致性 | `APP_VERSION = "1.0.5-beta"`，README / CHANGELOG 顶条都是 v1.0.5-beta |
 | 文档 | mod.md / ne …
 
@@ -1083,7 +1083,7 @@ L1-2 收工，5 项里改掉 4 项、砍掉 1 项。
 ## 当前状态
 
 - **仓库** `D:\新建文件夹\office\AsterAI`：HEAD `93fd27e`，工作区干净，**133 例测试全过**
-- **运行目录** `D:\Aster_AI\Aster_AI-code`：还停在 L1-2 之前的版本（关键词裁剪那版），**L1-2 没部署**，重启也不会变
+- **运行目录** `D:\AsterAI`：还停在 L1-2 之前的版本（关键词裁剪那版），**L1-2 没部署**，重启也不会变
 - **未推送提交 6 个**：`fe8f668`、`b9097b4`、`e196359`、`23bdd68`、`1de05d3`、`93fd27e`
 - **permission-gate**：已注销回滚，`D:\新建文件夹\office\permission-gate\` 的文件都留着，不加载、不占资源
 
