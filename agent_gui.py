@@ -72,7 +72,7 @@ LOG_MAX_LINES = 4000
 LOG_KEEP_LINES = 2000
 OLLAMA_BASE = "http://127.0.0.1:11434"
 REQUEST_TIMEOUT = (5, 30)
-APP_VERSION = "1.0.7-beta"
+APP_VERSION = "1.0.6"
 
 # 内嵌本地大脑（自训）的身份牌：模型名 / ollama 里的 id / 原始基底 / 训练版本
 LOCAL_BRAIN = {
