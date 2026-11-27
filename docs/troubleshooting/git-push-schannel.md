@@ -58,3 +58,22 @@ git -c http.sslBackend=openssl ls-remote origin refs/heads/main refs/tags/v1.0.6
 
 - **`git push` 不会上传 Release 附件**：`dist\AsterAI-v1.0.6.zip` 与 2.16 GB 的模型要在 Gitee 网页端「发行版」里手工上传。
 - 红区镜像 `D:\Aster_AI\Aster_AI-code\git-code` 不在上述流程里，需要单独申请。
+
+## 五、GitHub 也一样（2026-11-27 20:04 实测通了）
+
+早先 `curl https://github.com` 报过 `Failed to connect ... :443`，20:04 再测 `Test-NetConnection github.com -Port 443` 是 `True`，
+用同一套 `-c http.sslBackend=openssl` + 完整权限，两条命令就同步完了：
+
+```powershell
+git -c http.sslBackend=openssl push github main
+git -c http.sslBackend=openssl push github v1.0.3-beta v1.0.5-beta v1.0.6-beta v1.0.6
+```
+
+结果：`7956e45..639d11a  main -> main`，补推了 `v1.0.3-beta`、`v1.0.6-beta`、`v1.0.6` 三个标签（`v1.0.5-beta` 早就在）。
+所以「GitHub 连不上」不是稳定的结论，**先探一下 TCP 443 再说**，通就直接推，不必绕代理。
+
+## 六、GitHub Release 的附件上限
+
+GitHub 单个 Release 附件上限 2 GB，比我们的模型（2,164,641,696 B ≈ 2.16 GB）还小一点点 →
+模型只能走网盘/直链，或者在正文里给分卷方案；应用包 `AsterAI-v1.0.6.zip`（26.9 MB）可以直接传。
+
