@@ -25,7 +25,20 @@ AsterAI 第一代 Demo 版。和之前所有版本最大的不同：**内置大�
 模型放哪：`<运行区>\models\aster-3b-next-beta.q4_K_M.gguf`（推荐）或 `<运行区>\engine\models\`；
 引擎（`llama-server.exe` + DLL）放 `<运行区>\engine\`。拿不到模型也能启动，用 `/导入大脑` 线下补或填云端 key 降级。
 
-**模型下载：**（在此填网盘/直链）
+**模型下载（推荐，一条命令）：** https://www.modelscope.cn/models/AsterAI/Aster-3B-NEXT-beta
+**备用（国际）：** https://huggingface.co/AsterAI/Aster-3B-NEXT-beta
+**没有网盘也能拿（GitHub Release 分 2 卷）：** 本页附件里的 `.part1` + `.part2`，
+两卷放同一文件夹，双击 `AsterAI-v1.0.6.zip` 相邻的 `aster-3b-next-beta.q4_K_M.gguf.join.bat`
+（等价于 `copy /b part1+part2 全名`），再 `certutil -hashfile ... SHA256` 校验。
+
+```
+part1  SHA256 447b7d3cca23a4aa545843a4dc0e876f683ed391ae6287acaacb5ee67154d573  (1,082,320,848 字节)
+part2  SHA256 69d6070101d067a54772fe7e11eb34aa30a887403f7642e2082c8b0e480620be  (1,082,320,848 字节)
+合并后 SHA256 3B2399F85289332226A32A6940CB7330E7930F8A84008123722A0188CBCAD4B2  (2,164,641,696 字节)
+```
+
+应用包 `AsterAI-v1.0.6.zip`（26.9 MB，不含模型）也在本页附件；
+模型放进 `<运行区>\models\` 即可，引擎放 `<运行区>\engine\`。
 
 ## 相对上一个 tag 的变化
 
