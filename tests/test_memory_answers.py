@@ -29,7 +29,7 @@ class Bot(core.AI_Agent):
 class MemoryAnswerTest(unittest.TestCase):
     def test_identity_question(self):
         b = Bot(dialogs(("我回来了", "回来啦，星。")))
-        self.assertEqual(b._memory_answer("你记得我的名字吗"), "你是星，Aster 的创造者。我是 Aster。")
+        self.assertEqual(b._memory_answer("你记得我的名字吗"), "我是 Aster；你的名字我还没记住，你告诉我。")
 
     def test_last_said_quotes_real_line(self):
         b = Bot(dialogs(("今天有点累", "累了就歇会儿。"), ("晚上吃什么", "想吃什么？")))
@@ -119,18 +119,16 @@ class SmalltalkTest(unittest.TestCase):
         self.assertEqual(b._quick_answer("我先走了"), "好，路上小心。我在这儿等你。")
 
     def test_self_model_is_honest(self):
-        """换血版：不许装「从零编的」，也不冒充通义千问。"""
+        """不背型号，也不冒充别家。"""
         b = Bot()
         for q in ("你是什么模型", "你用的是哪个模型", "你的模型是什么"):
             out = b._quick_answer(q)
-            self.assertIn("Aster:3.5B", out, q)
-            self.assertIn("NEXT-beta", out, q)
-            self.assertIn("Qwen2.5-3B", out, q)
+            self.assertEqual(out, "我是 Aster，星带大的陪伴者，不背型号。", q)
 
     def test_who_is_user(self):
         """「你知道我是谁吗」问的是用户身份，别答成自己。"""
         b = Bot()
-        self.assertEqual(b._memory_answer("你知道我是谁吗"), "你是星，Aster 的创造者。我是 Aster。")
+        self.assertEqual(b._memory_answer("你知道我是谁吗"), "我是 Aster；你的名字我还没记住，你告诉我。")
 
 
 class EmotionTest(unittest.TestCase):
@@ -201,7 +199,7 @@ class IdentityAskTest(unittest.TestCase):
     def test_model_question_is_answered_honestly(self):
         """「你是什么模型」不再交给 3B 编，也不走「你是谁」的口径。"""
         out = Bot()._quick_answer("你是什么模型")
-        self.assertIn("Aster:3.5B", out)
+        self.assertEqual(out, "我是 Aster，星带大的陪伴者，不背型号。")
         self.assertNotEqual(out, "我是 Aster（星 AI）。")
 
     def test_feel_question_is_pleasantry(self):
@@ -342,7 +340,7 @@ class DirectIdentityTest(unittest.TestCase):
     def test_user_identity_without_memory_keyword(self):
         b = Bot(dialogs(("今天有点累", "累了就歇会儿。")))
         for q in ("我是谁", "我叫什么名字", "我是谁呀"):
-            self.assertEqual(b._memory_answer(q), "你是星，Aster 的创造者。我是 Aster。")
+            self.assertEqual(b._memory_answer(q), "我是 Aster；你的名字我还没记住，你告诉我。")
 
     def test_creator_is_answered_plainly(self):
         b = Bot()

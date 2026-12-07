@@ -47,11 +47,11 @@ class LimitsTest(unittest.TestCase):
     def test_local_system_states_the_range(self):
         a = Fake()
         text = a._local_system(None)
-        self.assertIn("1到60个字", text)
+        self.assertIn(f"{core.AI_Agent.REPLY_MIN}到{core.AI_Agent.REPLY_MAX}个字", text)
 
     def test_coop_system_states_the_range(self):
         a = Fake()
-        self.assertIn("1到60个字", a._coop_system())
+        self.assertIn("60 到 100 字", a._coop_system())
 
     def test_protocol_system_states_the_range(self):
         a = Fake()

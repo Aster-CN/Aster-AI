@@ -1,0 +1,9 @@
+{
+    "id": "locate",
+    "role": "tool",
+    "name": "地理定位",
+    "persona_hint": "",
+    "tools": ["locate.city"],
+    "can_speak": false,
+    "handoff": "aster"
+}

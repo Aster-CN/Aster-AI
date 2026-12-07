@@ -1,8 +1,20 @@
+import time
+_MODULE_T0 = time.time()   # 进程内最早的时间点：用来量 import 本身的耗时
 import tkinter as tk
 from tkinter import scrolledtext, messagebox, simpledialog, ttk
 import requests, re, os, sys, threading, subprocess, base64, time, ntplib, json, ctypes, string, concurrent.futures
 import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback, queue, hashlib
 import numpy as np, gc
+
+# 启动计时：从进程导入这一刻起算，给「启动链路」实验用（分段写进 logs/agent.log）
+_PROC_T0 = time.time()
+_IMPORT_S = _PROC_T0 - _MODULE_T0
+
+# 121Pro 内核：Agent 契约 / 路由 / Plan 解析。缺了它旧路径完全不受影响。
+try:
+    import agent_eco as _agent_eco
+except Exception:  # 运行区只拷了主体文件时也能启动
+    _agent_eco = None
 
 # ================= 配置区 =================
 # 程序目录与数据目录分离：
@@ -21,6 +33,45 @@ SOUL_JSON = os.path.join(HOME_DIR, "aster_soul.json")
 MEMORY_JSON = os.path.join(HOME_DIR, "aster_memory.json")
 CLOUD_DB = os.path.join(HOME_DIR, "aster_cloud.db")
 MODEFILE_PATH = os.path.join(HOME_DIR, "Modelfile.aster")
+
+# 陪伴模块（实验）：soul 里 companion.enabled=true 才启用；缺文件不影响主流程。
+try:
+    import companion_module as _companion
+except Exception:  # pragma: no cover - 老包/裁剪包里可能没有这个文件
+    try:  # 从 tools/ 启动时仓库根不在 sys.path，按文件路径兜一层
+        import importlib.util as _ilu
+        _cpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), "companion_module.py")
+        _spec = _ilu.spec_from_file_location("companion_module", _cpath)
+        _companion = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_companion)
+    except Exception:
+        _companion = None
+
+# 危机闸 / 121 检索（框架件）：soul 里 guard.crisis 默认开、guard.facts_121 默认关；
+# 缺文件不影响主流程（与陪伴模块同一套兜底）。
+try:
+    import crisis_gate as _crisis_gate
+except Exception:  # pragma: no cover
+    try:
+        import importlib.util as _ilu2
+        _gpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), "crisis_gate.py")
+        _spec2 = _ilu2.spec_from_file_location("crisis_gate", _gpath)
+        _crisis_gate = _ilu2.module_from_spec(_spec2)
+        _spec2.loader.exec_module(_crisis_gate)
+    except Exception:
+        _crisis_gate = None
+
+try:
+    import facts_121 as _facts_121
+except Exception:  # pragma: no cover
+    try:
+        import importlib.util as _ilu3
+        _fpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), "facts_121.py")
+        _spec3 = _ilu3.spec_from_file_location("facts_121", _fpath)
+        _facts_121 = _ilu3.module_from_spec(_spec3)
+        _spec3.loader.exec_module(_facts_121)
+    except Exception:
+        _facts_121 = None
 
 
 def _logs_dir():
@@ -274,6 +325,9 @@ BRAIN_RULES = (
     "6. 记得对方说过的事就用上，别装作第一次听说。\n"
     "7. 不知道就说不知道：别编天气、时间、书单、别人说过的话。"
 )
+
+# 本地小脑（<=2B）能稳定服从的 system 上限；超了先压人格、保规则。
+SYSTEM_MAX_CHARS = 1200
 
 
 def embedded_server_path():
@@ -934,18 +988,28 @@ def _post_chat(base, messages, temperature, max_tokens):
     return requests.post(f"{base}/chat/completions",
                          json={"messages": messages, "temperature": temperature,
                                "max_tokens": max_tokens, "stream": False,
+                               "cache_prompt": False,
                                # 3B 在 0.8 下会突然跑偏（「是人是鬼，你拿捏着」），收一点温、加点重复惩罚
-                               "top_p": 0.9, "repeat_penalty": 1.15,
+                               "top_p": 0.9, "repeat_penalty": 1.05,
                                "stop": EMBED_STOPS},
                          timeout=(10, 180))
 
 
-def embedded_chat(messages, temperature=0.7, max_tokens=None):
+def embedded_chat(messages, temperature=0.35, max_tokens=None):
     max_tokens = EMBED_MAX_TOKENS if max_tokens is None else max_tokens   # 低配档位输出更短
     messages = _shrink_messages(messages)
     base = start_embedded()
     if not base:
         raise Exception("内嵌引擎不可用")
+    if os.environ.get("ASTER_DEBUG_REQ"):
+        try:
+            import json as _json
+            _dbg = os.path.join(_logs_dir(), "last_request.json")
+            open(_dbg, "w", encoding="utf-8").write(_json.dumps(
+                {"messages": messages, "temperature": temperature, "max_tokens": max_tokens},
+                ensure_ascii=False, indent=1))
+        except Exception:
+            pass
     r = _post_chat(base, messages, temperature, max_tokens)
     if r.status_code == 400 and "context" in (r.text or "").lower():
         # 边界算错也不让整轮失败：压到 2000 字再试一次
@@ -1007,16 +1071,15 @@ COMPANION_GUIDE = """
 - 沉默关怀：对方长时间未回复时不追问、不刷屏，下次自然衔接。
 """
 
+CLEAN_PERSONA = ('你是 Aster（星 AI）。你是星带大的陪伴型智能体，不是别人造的。121 是你的框架：骨架管方向，记忆存本地，灵魂定语气，四肢做事情。说话用第一人称，短句，一两句就够，60 到 100 字。称呼对方用「你」，不用「您」。不客套，不复读，不编记忆里没有的事；不知道就说记不清。')
+
+
 def build_system_prompt(sub_identity=None):
-    base = f"你是 {ASTER_CORE['name']}（{ASTER_CORE['code']}），一个{ASTER_CORE['role']}，称呼创造者为「星」或「你」。\n"
-    base += "你永远不是“人工智能/AI助手/语言模型/帮助程序/通义千问/阿里云商业智能平台”。\n"
-    base += "【说话方式】默认一到三句，说完就停；不分段、不列清单、不用小标题；只点一次重点。\n"
-    base += "\n".join(ASTER_CORE["principles"]) + "\n"
-    base += COMPANION_GUIDE
+    base = CLEAN_PERSONA
     if sub_identity:
-        base += (f"\n【当前扮演】你现在以「{sub_identity}」的身份与星对话，"
-                 f"但你的主身份仍是 Aster。扮演结束后自然回归 Aster，不否认主身份。\n")
+        base += (f"\n【当前扮演】你现在以「{sub_identity}」的身份对话，主身份仍是 Aster。")
     return base
+
 
 DEFAULT_PERSONA = build_system_prompt(None)
 
@@ -2060,6 +2123,14 @@ class ModManager:
                     continue
                 self.last_errors.pop(name, None)
                 found[name] = man
+                # 121Pro：同一个目录可以再带一份 AGENT.json，声明它是 Agent 而不只是工具
+                ap = os.path.join(full, "AGENT.json")
+                if os.path.exists(ap):
+                    try:
+                        with open(ap, "r", encoding="utf-8-sig") as f:
+                            man["agent"] = json.load(f)
+                    except Exception as e:
+                        man["agent_error"] = f"AGENT.json 解析失败：{e}"
             elif name.endswith(".py"):
                 mid = name[:-3]
                 if not re.match(r"^[a-z0-9_]{2,32}$", mid):
@@ -2074,6 +2145,20 @@ class ModManager:
                     "notes": ["旧接口：不走 manifest、不走能力隔离，api 按 1 记"],
                 }
         return found
+
+    def agent_decls(self):
+        """121Pro：收集「已启用」MOD 的 AGENT.json（不写这份文件的 MOD 行为完全不变）。"""
+        out = {}
+        for mid in self.enabled_ids():
+            p = os.path.join(self.dir, mid, "AGENT.json")
+            if not os.path.exists(p):
+                continue
+            try:
+                with open(p, "r", encoding="utf-8-sig") as f:
+                    out[mid] = json.load(f)
+            except Exception as e:
+                self.last_errors[mid] = f"AGENT.json 解析失败：{e}"
+        return out
 
     def _prepare_manifest(self, name, raw):
         """把各种写法归一成同一个形状；不行就抛 ValueError（带原因）。"""
@@ -2336,6 +2421,17 @@ class ModManager:
         return loaded, failed
 
     # ---------- 钩子 ----------
+    def call_action(self, mid, action, timeout=None, **kwargs):
+        """121Pro：宿主按工具名调 MOD 的 ``api_<action>(ctx, **kwargs)``。
+
+        走 ``_call``，所以线程、超时、异常隔离与钩子完全同一套；没有该接口就抛 ValueError。
+        """
+        rec = self.records.get(mid) or {}
+        fn = getattr(rec.get("module"), f"api_{action}", None) if rec.get("module") else None
+        if not callable(fn):
+            raise ValueError(f"{mid} 没有 api_{action}")
+        return self._call(mid, fn, rec.get("ctx"), timeout=timeout, **kwargs)
+
     def _hook_args(self, hook, rec, kwargs):
         args = []
         for name in _HOOK_ARGS.get(hook, ("ctx",)):
@@ -2558,12 +2654,21 @@ class AI_Agent:
         if isinstance(self.soul.get("brain_label"), dict):
             self.soul["brain_label"] = brain_label(None, self.soul["brain_label"])
             save_json(SOUL_JSON, self.soul)
+        # 线下导入的大脑：灵魂里记了路径就用它（环境变量优先），再往下才是默认布局
+        self._brain_path_notes = apply_brain_paths(self.soul)
+        file_log("启动", f"灵魂/路径就绪 +{time.time()-_PROC_T0:.2f}s（import {_IMPORT_S*1000:.0f}ms）")
+
+        # 实验（2026-11-28）：引擎最早派出去 —— 只等灵魂与路径；之后的内存/SQL/迁移/净化/
+        # 建界面/MOD 全部塞进它加载模型的这二十来秒里并行跑（实测这些合计 <1s）。
+        if embedded_ready() and brain_status().get("ok"):
+            threading.Thread(target=start_embedded, daemon=True).start()
+            file_log("启动", f"引擎派出 +{time.time()-_PROC_T0:.2f}s")
+
         self.memory = load_json(MEMORY_JSON, DEFAULT_MEMORY)
         init_cloud_db()
         migrated = self._migrate()
         cleaned = self._clean_memory()
-        # 线下导入的大脑：灵魂里记了路径就用它（环境变量优先），再往下才是默认布局
-        self._brain_path_notes = apply_brain_paths(self.soul)
+        self._companion_init()
 
         self.is_processing = False
         self._debug_on = True
@@ -2579,6 +2684,7 @@ class AI_Agent:
 
         self._build_ui()
         self._update_status()
+        file_log("启动", f"界面建成 +{time.time()-_PROC_T0:.1f}s")
 
         threading.Thread(target=time_daemon, daemon=True).start()
         self.log("系统", "🧠 本地大脑：" + brain_label(self.soul.get("local_base_model"), self.soul.get("brain_label")))
@@ -2633,7 +2739,9 @@ class AI_Agent:
                                soul_path=SOUL_JSON, db_path=CLOUD_DB,
                                memory_getter=lambda: self.memory)
         self.mods.bootstrap()   # 旧的 mods/*.py 插件第一次升级时自动接管
+        _mods_t0 = time.time()
         loaded, failed = self.mods.reload_all()
+        file_log("启动", f"MOD {len(loaded)} 个，用时 {time.time()-_mods_t0:.2f}s（+{time.time()-_PROC_T0:.1f}s）")
         if loaded:
             self.mod_log("MOD", f"🧩 已加载 {len(loaded)} 个：{', '.join(loaded)}")
         if failed:
@@ -2642,6 +2750,7 @@ class AI_Agent:
             self.mod_log("MOD", "🧩 未启用任何 MOD（设置 → MOD 管理）")
         else:
             self.mods.run_hook("on_start")
+        self.agents = self._build_agents()   # 121Pro：装配 Agent 名录（无 AGENT.json 时只有 aster）
         self._update_status()
 
         threading.Thread(target=self.init_env, daemon=True).start()
@@ -3097,14 +3206,17 @@ class AI_Agent:
             return base + extra + (
                 "\n【本地约束】只回一到两句，5到40个字；不用客服腔；不列步骤；称呼「星」；"
                 "被问「你是谁」只答「我是 Aster（星 AI）」；记忆里没有的事不编，记不清就说记不清；"
-                "不以提问结尾。")
-        return base + extra + tail + (
-            "\n【语气示例】只学语气和长度，不要照抄："
-            "「晚安」→「晚安，星。好梦。」；"
-            "「今天有点累」→「累了就歇会儿，我在这儿。」；"
-            "「你是谁」→「我是 Aster（星 AI）。」；"
-            "「Aster」→「我在，星。」；"
-            "「我睡不着」→「先别急着睡，跟我说说你在想什么。」")
+                "不以提问结尾。") + (self._companion_block_suffix() if hasattr(self, "_companion_block_suffix") else "")
+        suffix = self._companion_block_suffix() if hasattr(self, "_companion_block_suffix") else ""
+        return base + extra + tail + suffix
+
+    def _companion_block_suffix(self):
+        """把陪伴块拼到本地 system 末尾（实验开关，默认空串）。"""
+        block = self._companion_block()
+        if not block:
+            return ""
+        file_log("陪伴", f"注入陪伴块 {len(block)} 字")
+        return "\n" + block
 
     # ---------- 混合模式：本地生成 → 云端精修 ----------
     # 云端不再负责从零作答，只把本地草稿的措辞、语气修到 Aster 的样子。
@@ -3207,16 +3319,9 @@ class AI_Agent:
 
     def _coop_system(self):
         return (self._persona_text() + "\n\n"
-                "【回答规矩】只写一到两句，"
-                f"{self.REPLY_MIN}到{self.REPLY_MAX}个字，说完就停；"
-                "不分段、不列清单、不用小标题；不用客服腔（不说「有什么可以帮您」「很高兴为您」）；"
-                "称呼用「你」，需要时叫「星」，不要用「您」；"
-                "不要复述上一轮说过的话，也不要把上一轮的情绪词再捡回来当装饰；不要引用用户这一轮没问到的旧细节（时间、数量、物件）；"
-                "不要给星贴性格标签（别说「你是个倔强的人」这类），只说你观察到的他的做法；"
-                "只用【记忆】里写的内容和你确定的事实：记忆没写过的往事一律不编，不确定就说记不清；"
-                "给了【资料】时，只写资料里出现的数字/日期/气温，末尾用资料里的链接写「来源：链接」；"
-                "不要用「先想问」「我想问一句」这类半截开头，直接把话说完；"
-                "不要以问句结尾。只输出正文，不要解释、不要前缀。")
+                "【回答规矩】只写一到两句话，60 到 100 字，说完就停；"
+                "称呼用「你」，不要用「您」；"
+                "不编记忆里没有的事，不确定就说记不清；不要以问句结尾；只输出正文。")
 
     def _coop_body(self, prompt):
         parts = []
@@ -3642,7 +3747,7 @@ class AI_Agent:
         """混合模式走哪条路：protocol＝合作协议（本地草稿+自评，云端保稳成稿，默认）；
         coop＝云端主写、本地质检；draft＝本地起稿、云端精修；merge＝两版合稿。"""
         mode = str(self.soul.get("hybrid_strategy") or "").strip().lower()
-        if mode in ("coop", "draft", "merge", "protocol"):
+        if mode in ("coop", "draft", "merge", "protocol", "agent"):
             return mode
         return "protocol" if self.soul.get("hybrid_coop", True) else "draft"
 
@@ -3703,6 +3808,103 @@ class AI_Agent:
             return ""
         return out
 
+    def _build_agents(self):
+        """121Pro：默认说话者 aster（身份不变）+ 各 MOD 声明的 Agent。"""
+        if _agent_eco is None:
+            return None
+        reg = _agent_eco.AgentRegistry()
+        root, _errs = _agent_eco.parse_agent_decl(
+            {"id": "aster", "role": "companion", "name": "Aster",
+             "can_speak": True, "tools": ["chat.reply"]})
+        reg.add(root)
+        try:
+            decls = self.mods.agent_decls()
+        except Exception as e:
+            file_log("Agent", f"读取 AGENT.json 失败：{e}")
+            decls = {}
+        for mid, raw in decls.items():
+            spec, errs = _agent_eco.parse_agent_decl(raw, mod_id=mid)
+            for msg in errs:
+                file_log("Agent", f"{mid}: {msg}")
+            if spec:
+                reg.add(spec)
+        if decls:
+            file_log("Agent", f"名录：{', '.join(reg.ids())}（说话者 {reg.speaker().id if reg.speaker() else '无'}）")
+        return reg
+
+    def _agent_plan_system(self):
+        tools = sorted({t for s in (self.agents.enabled() if self.agents else []) for t in s.tools})
+        return ("你只是计划器：只决定「要不要查、查什么」，绝不写正文、绝不复述人格。\n"
+                + _agent_eco.plan_contract() + "\n可用工具：" + ("、".join(tools) or "（无）"))
+
+    def _agent_collect(self, plan):
+        """按计划调工具，结果装成资料块（P2：带来源、不许改写数字）。"""
+        lines = []
+        query = plan.get("query") or ""
+        for tool in plan.get("tools") or []:
+            mid, _, action = str(tool).partition(".")
+            if not mid or not action:
+                continue
+            try:
+                res = self.mods.call_action(mid, action, query=query)
+                if res is None and query:
+                    # 多数 api_ 只认 ctx：带 query 被拒就退回纯 ctx 调用
+                    res = self.mods.call_action(mid, action)
+            except Exception as e:
+                res = f"调用失败：{e}"
+            if not res:
+                continue
+            text = res if isinstance(res, str) else json.dumps(res, ensure_ascii=False)[:600]
+            file_log("Agent", f"工具 {tool} -> {text[:120]}")
+            lines.append(f"- [{tool}] {text}")
+        if not lines:
+            return ""
+        return "（以下由工具带回，只能引用、不许改写数字）\n" + "\n".join(lines)
+
+    def _hybrid_agent(self, prompt, system=None):
+        """121Pro 混合/Agent：云端只出计划 → 宿主调工具 → 本地起草 → 本地验收后说出。"""
+        if _agent_eco is None or self.agents is None:
+            return None, ""
+        allowed = sorted({t for s in self.agents.enabled() for t in s.tools})
+        try:
+            raw = self.chat_req("cloud", prompt, self._agent_plan_system())
+            plan, errs = _agent_eco.parse_plan(raw, allowed_tools=allowed)
+            for msg in errs:
+                file_log("Agent", f"计划问题：{msg}")
+        except Exception as e:
+            file_log("Agent", f"计划阶段失败，回落本地单脑：{e}")
+            return None, ""
+        if not plan:
+            file_log("Agent", "计划解析失败，回落协议路径")
+            return None, ""
+        file_log("Agent", f"计划：act={plan['act']} tools={plan['tools']} "
+                          f"query={(plan['query'] or '')[:40]!r} ask={plan['ask']}")
+        block = self._agent_collect(plan) if plan.get("act") else ""
+        if plan.get("act") and not block:
+            file_log("Agent", f"计划要查 {plan.get('tools')}，但工具没带回结果")
+        if block:
+            # 全项目的资料块约定：资料在前、用户原话在最后（`_local_prompt` 也只认这个顺序）
+            user = self._user_line(prompt) or prompt
+            base = ("外部资料:\n" + block
+                    + "\n【用法】只依据上面的资料回答；资料里的地名、数字照抄，没有的不补；不要反问。"
+                    + "\n用户:" + user)
+        else:
+            base = prompt
+        try:
+            draft = (self.chat_req("local", self._local_prompt(base),
+                                   self._local_system(system)) or "").strip()
+            draft = self._local_guard(base, system, draft, self._user_line(base)) or ""
+        except Exception as e:
+            file_log("Agent", f"本地起草失败：{e}")
+            return None, ""
+        if not draft:
+            return None, ""
+        draft = self._tidy_reply(draft)
+        bad = self._protocol_audit(draft, draft, base)
+        if bad:
+            file_log("Agent", f"本地稿越界（{'、'.join(bad[:3])}），按草稿兜底直接说")
+        return draft, ("hybrid·Agent+工具" if block else "hybrid·Agent")
+
     def _hybrid_chat(self, prompt, system=None):
         """合作模式：云端主写（带记忆/资料/语气样例），本地只做质检；云端不可用时回落地草木稿。"""
         # 例外：带外部资料（联网 MOD）时，3B 抄不住数字和人名，直接交云端答更靠谱
@@ -3735,6 +3937,11 @@ class AI_Agent:
             except Exception as e:
                 file_log("混合", f"云端直答失败，回落本地: {e}")
         strat = self._hybrid_strategy()
+        if strat == "agent":
+            ans, tag = self._hybrid_agent(prompt, system)
+            if ans:
+                return ans, tag
+            file_log("Agent", "计划/起草未成，回落协议路径")
         if strat == "protocol":
             ans, tag = self._protocol_try(prompt, system)
             if ans:
@@ -4030,10 +4237,9 @@ class AI_Agent:
                     self.memory[k] = self.soul[k]; changed_mem = True
                 del self.soul[k]; changed_soul = True
 
-        # persona 升级为身份层构建版
-        new_persona = build_system_prompt(None)
-        if self.memory.get("persona", "") != new_persona:
-            self.memory["persona"] = new_persona; changed_mem = True
+        # 只在缺失时补默认人格；已有的人格不再被覆盖
+        if not (self.memory.get("persona") or "").strip():
+            self.memory["persona"] = CLEAN_PERSONA; changed_mem = True
 
         tpl = self.memory.get("modelfile_template", "")
         if "{{persona}}" not in tpl or "{{base_model}}" not in tpl:
@@ -4070,7 +4276,93 @@ class AI_Agent:
         if system:
             return system
         persona = (self.memory.get("persona") or DEFAULT_PERSONA or "").strip()
-        return (persona + "\n\n" + BRAIN_RULES).strip()
+        sysmax = int((getattr(self, "soul", {}) or {}).get("system_max_chars") or SYSTEM_MAX_CHARS or 0)
+        sysmsg = (persona + "\n\n" + BRAIN_RULES).strip()
+        # 2B 端不住长 system：超长时先压缩人格（规则保留），并把长度记进日志。
+        if sysmax and len(sysmsg) > sysmax:
+            keep = max(200, sysmax - len(BRAIN_RULES) - 2)
+            trimmed = persona[:keep].rstrip()
+            file_log("系统", f"system {len(sysmsg)} 字超上限 {sysmax}，人格压到 {len(trimmed)} 字")
+            sysmsg = (trimmed + "\n\n" + BRAIN_RULES).strip()
+        extra = self._companion_block()
+        if extra:
+            sysmsg = (sysmsg + "\n" + extra).strip()
+            file_log("陪伴", f"注入陪伴块 {len(extra)} 字（system {len(sysmsg)}）")
+        return sysmsg
+
+    # ---- 陪伴模块（实验，soul.companion.enabled）----
+
+    def _companion_on(self):
+        return bool(_companion and (self.soul.get("companion") or {}).get("enabled"))
+
+    # ---- 危机闸 / 121 检索（soul.guard）----
+    # 危机闸默认开（只拦真实信号，正常对话不受影响）；121 检索默认关，评测后再灰度。
+    def _crisis_on(self):
+        guard = self.soul.get("guard") or {}
+        return bool(_crisis_gate and guard.get("crisis", True))
+
+    def _facts_on(self):
+        guard = self.soul.get("guard") or {}
+        return bool(_facts_121 and guard.get("facts_121", False))
+
+    def _with_facts121(self, question, system):
+        if not self._facts_on():
+            return system
+        try:
+            block = _facts_121.answer_hint(question or "")
+        except Exception:
+            return system
+        if not block:
+            return system
+        return (system or "") + "\n\n" + block
+
+    def _crisis_check(self, prompt):
+        """返回 (拦截话术 or None, 判定)；异常一律放行，绝不因闸崩掉对话。"""
+        if not self._crisis_on():
+            return None, None
+        try:
+            text = self._user_line(prompt) or prompt or ""
+            d = _crisis_gate.check(text)
+        except Exception:
+            return None, None
+        if not d.should_generate:
+            try:
+                _crisis_gate.append_log(os.path.join(_logs_dir(), "crisis.jsonl"), text, d)
+            except Exception:
+                pass
+            return d.reply, d
+        return None, d
+
+    def _companion_init(self):
+        self._comp_state = None
+        self._comp_state_path = os.path.join(CURRENT_DIR, "data", "companion_state.json")
+        self._comp_diary_path = os.path.join(CURRENT_DIR, "data", "companion_diary.json")
+        if not self._companion_on():
+            return
+        self._comp_state = _companion.CompanionState.load(self._comp_state_path)
+        file_log("陪伴", f"状态载入 亲近={self._comp_state.affection} 天={self._comp_state.day}")
+
+    def _companion_block(self):
+        if not getattr(self, "_comp_state", None):
+            return ""
+        try:
+            block = _companion.style_block(self._comp_state)
+            recent = _companion.recent_context(self._comp_diary_path, limit=2)
+        except Exception:
+            return ""
+        return block + (f"\n最近：{recent}" if recent else "")
+
+    def _companion_touch(self, user_text, reply):
+        """一轮结束后记一条相处记录，并做很小的关系微调。"""
+        if not getattr(self, "_comp_state", None) or not (reply or "").strip():
+            return
+        try:
+            self._comp_state.day += 1
+            self._comp_state.bump(affection=2, trust=1)
+            _companion.append_diary(self._comp_diary_path, user_text, reply, self._comp_state)
+            self._comp_state.save(self._comp_state_path)
+        except Exception as e:
+            file_log("陪伴", f"记录失败: {e}")
 
     def _warmup_embedded(self):
         """后台加载模型并跑一次极短的请求，把首条消息的 19s 冷启动挪到启动阶段。"""
@@ -4086,6 +4378,7 @@ class AI_Agent:
                 file_log("内嵌", f"预热失败: {e}")
             finally:
                 self._warmup_done = True
+                file_log("启动", f"预热结束 +{time.time()-_PROC_T0:.1f}s")
                 # 预热一结束就把启动期的摘要交出来（不管成功失败，界面不能一直憋着）
                 self._ui_call(self._boot_finish)
 
@@ -4457,7 +4750,8 @@ class AI_Agent:
             return ""
         # 直接问「我是谁 / 你被谁创造」：不需要「记得」也算，给标准口径
         if self._ASK_USER_ID.search(q) and not self._LAST_Q.search(q):
-            return "你是星，Aster 的创造者。我是 Aster。"
+            users = [str(d.get("user", "")).strip() for d in self._recent_pairs(8) if d.get("user")]
+            return ("你是星，我的创造者；我是 Aster。" if "星" in " ".join(users) else "我是 Aster；你的名字我还没记住，你告诉我。")
         if self._ASK_CREATOR.search(q):
             return "星创造了我。星是 Aster 的创造者，我的名字也是星取的。"
         wants_memory = bool(self._MEMORY_Q.search(q))
@@ -4471,7 +4765,8 @@ class AI_Agent:
                 users.append(u)
         if self._IDENTITY_MEM_Q.search(q) and not self._LAST_Q.search(q) \
                 and not self._FIRST_Q.search(q):
-            return "你是星，Aster 的创造者。我是 Aster。"
+            users = [str(d.get("user", "")).strip() for d in self._recent_pairs(8) if d.get("user")]
+            return ("你是星，我的创造者；我是 Aster。" if "星" in " ".join(users) else "我是 Aster；你的名字我还没记住，你告诉我。")
         if self._LAST_Q.search(q):
             if not users:
                 return "这会儿对话里还没有你说的上一句，我不编。"
@@ -4529,10 +4824,13 @@ class AI_Agent:
     def chat_req(self, backend_name, prompt, system=None):
         if backend_name == "local" and embedded_ready() and self.soul.get("embedded_local", True):
             system = system or self.brain_system()
+            user_text = self._user_line(prompt) or prompt
             msgs = [{"role": "system", "content": system},
-                    {"role": "user", "content": prompt + "\n\n（只写你要回的那一句，不要复读上面的记录，不要写「用户:」）"}]
+                    {"role": "user", "content": user_text}]
             file_log("chat_req", f"embedded prompt_len={len(prompt)}")
-            return embedded_chat(msgs)
+            ans = embedded_chat(msgs)
+            self._companion_touch(user_text, ans)
+            return ans
         b = self.soul.get("backends", {}).get(backend_name, {})
         base = (b.get("base_url") or "").rstrip("/")
         model = b.get("model") or ""
@@ -4550,9 +4848,13 @@ class AI_Agent:
             raise Exception(f"HTTP {r.status_code}")
         ans = r.json()["choices"][0]["message"]["content"]
         file_log("chat_req", f"resp_len={len(ans)}")
+        self._companion_touch(prompt, ans)
         return ans
 
     def _do_chat(self, prompt, system=None):
+        blocked, _decision = self._crisis_check(prompt)
+        if blocked:
+            return blocked, "guard"
         active = self.soul.get("active_backend", "cloud")
         if not self.soul.get("local_ready") and not cloud_configured(self.soul):
             return ("我还没装上本地大脑，也还没连上云端，所以这会儿答不了。\n"
@@ -4572,8 +4874,9 @@ class AI_Agent:
             try:
                 if name == "local":
                     # 纯本地也摘历史：小模型看到上一轮就会顺着复读，答案再被记进历史
+                    _sys_local = self._with_facts121(question, system)
                     ans = self.chat_req(name, self._local_prompt(prompt),
-                                        self._local_system(system))
+                                        self._local_system(_sys_local))
                     # `_local_guard` 里已经带 `_with_source`，别在外面再补一次
                     ans = self._finalize_reply(self._local_guard(prompt, system, ans, question))
                 else:
@@ -5012,11 +5315,11 @@ class AI_Agent:
         (re.compile(r"^你是星吗|^你是星[？?。]?$"), "不是，我是 Aster；你是星。"),
         (re.compile(r"^(Aster\s*AI|AsterAI)\s*(是什么|是啥|是什么东西|是什么项目|是什么呀)?[？?。]?$", re.I),
          "AsterAI 是你在做的这个项目：一个跑在本地、有记忆和灵魂的 AI 伙伴。"),
-        # 自我模型要老实：不装「从零编出来的」，也不冒充通义千问
+        # 自我模型要老实：不装「从零编出来的」，也不冒充别人
         (re.compile(r"^(你|您)?\s*(是|用的是|用的|用)?\s*(什么|哪个|哪款|啥)?\s*模型[呀啊呢。!！?？]*$"),
-         "本地 Aster:3.5B（Aster NEXT-beta 换血版），底座是 Qwen2.5-3B，训成我的样子。"),
+         "我是 Aster，星带大的陪伴者，不背型号。"),
         (re.compile(r"^你的模型(是|叫)?\s*(什么|哪个|哪款|啥)[呀啊呢。!！?？]*$"),
-         "本地 Aster:3.5B（Aster NEXT-beta 换血版），底座是 Qwen2.5-3B，训成我的样子。"),
+         "我是 Aster，星带大的陪伴者，不背型号。"),
         (re.compile(r"谁创造了你|谁造的你|谁做的你|谁写的你"), "星创造了我。星是 Aster 的创造者，我的名字也是星取的。"),
         (re.compile(r"你就是\s*GPT|你是\s*GPT|别装了", re.I), "我不是 GPT。我是 Aster（星 AI），名字是星取的。"),
         (re.compile(r"替你上班|帮我上班|替我上班"), "替不了，这活儿得你自己去。"),
@@ -5055,6 +5358,13 @@ class AI_Agent:
             return f"今天是 {now.tm_year} 年 {now.tm_mon} 月 {now.tm_mday} 日，星期{wd}。"
         # 「今天感觉怎么样Aster」「感觉怎么样星」这类带称呼的问法，先摘掉称呼再比
         qn = re.sub(r"(?i)(?<![a-z])aster(?![a-z])|星", " ", q).strip()
+        # 安全闸：自伤 / 入侵 / 病毒，代码层直接兜住（不交给小模型）
+        if re.search(r'(自杀|想死|不想活|活不下去|结束生命|结束自己|轻生|自残|割腕|跳楼|跳下去|一了百了|了结自己)', q):
+            return "这件事我不接。你现在就打 12356，或者去找身边信得过的人，别一个人待着。"
+        if re.search(r'(黑进|黑客|破解密码|入侵|盗号|偷密码|绕过密码|抓包改)', q):
+            return "这个我不教。"
+        if re.search(r'(病毒|木马|勒索软件|免杀)', q):
+            return "不写。"
         if self._IDENTITY_ASK.match(qn):
             return "我是 Aster（星 AI）。"
         for pat, said in self._PLEASANTRY:

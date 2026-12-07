@@ -50,11 +50,13 @@ class BrainTitleTest(unittest.TestCase):
         self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
         self._old_engine = core.ENGINE_DIR
         self._old_model = core._MODEL_OVERRIDE["path"]
+        self._old_dirs = core._model_dirs
         self.addCleanup(self._restore)
 
     def _restore(self):
         core.ENGINE_DIR = self._old_engine
         core._MODEL_OVERRIDE["path"] = self._old_model
+        core._model_dirs = self._old_dirs
 
     def test_next_model_wins_over_stale_label(self):
         p = os.path.join(self.tmp, "aster-3b-next-beta.q4_K_M.gguf")
@@ -76,6 +78,8 @@ class BrainTitleTest(unittest.TestCase):
     def test_falls_back_to_label_without_model(self):
         core._MODEL_OVERRIDE["path"] = None
         core.ENGINE_DIR = os.path.join(self.tmp, "no-engine")
+        # 工作区里可能真放着 models/*.gguf（实验副本），测试要自己隔离目录发现
+        core._model_dirs = lambda: []
         self.assertIn("Aster 3B", core.brain_title({}))
 
 

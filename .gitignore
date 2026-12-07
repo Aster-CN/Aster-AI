@@ -25,3 +25,13 @@ llama-server.log
 llama-server.pid
 *.pid
 aster_soul.json.tmp
+
+# 本地实验与权重（不入库）
+_train/
+_testhome-*/
+_gpu/
+_bench/
+_dl/
+_diag/
+dist/*.7z
+dist/*.zip

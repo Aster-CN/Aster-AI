@@ -46,6 +46,9 @@ def main():
     ap.add_argument("--init-lora", default="", help="先把已有 LoRA 并进底座（基于现役模型继续训）")
     ap.add_argument("--targets", default="q_proj,v_proj",
                     help="LoRA 挂载的模块，逗号分隔；扩层模型建议全挂")
+    ap.add_argument("--r", type=int, default=8, help="LoRA rank（alpha 取 2r）")
+    ap.add_argument("--save-every", type=int, default=0, help="每 N 步存一次断点（0=不存）")
+    ap.add_argument("--limit-steps", type=int, default=0, help="只跑 N 步（冒烟用，0=不限）")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
@@ -62,7 +65,7 @@ def main():
         model = PeftModel.from_pretrained(model, args.init_lora)
         model = model.merge_and_unload()
 
-    cfg = LoraConfig(task_type="CAUSAL_LM", r=8, lora_alpha=16,
+    cfg = LoraConfig(task_type="CAUSAL_LM", r=args.r, lora_alpha=2 * args.r,
                      target_modules=[t.strip() for t in args.targets.split(",") if t.strip()],
                      lora_dropout=0.05, bias="none")
     model = get_peft_model(model, cfg)
@@ -73,7 +76,7 @@ def main():
 
     def encode(msgs):
         full = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=False)
-        prefix = tok.apply_chat_template(msgs[:2], tokenize=False, add_generation_prompt=True)
+        prefix = tok.apply_chat_template(msgs[:-1], tokenize=False, add_generation_prompt=True)
         ids = tok(full, truncation=True, max_length=args.seq)["input_ids"]
         cut = len(tok(prefix, truncation=True, max_length=args.seq)["input_ids"])
         labels = [-100] * min(cut, len(ids)) + ids[min(cut, len(ids)):]
@@ -106,10 +109,12 @@ def main():
         per_device_train_batch_size=1,
         gradient_accumulation_steps=args.accum,
         num_train_epochs=args.epochs,
-        max_steps=args.steps if args.steps else -1,
+        max_steps=(args.limit_steps if args.limit_steps else (args.steps if args.steps else -1)),
         learning_rate=args.lr,
-        logging_steps=1 if args.steps else 10,
-        save_strategy="no",
+        logging_steps=1 if (args.steps or args.limit_steps) else 10,
+        save_strategy=("steps" if args.save_every else "no"),
+        save_steps=(args.save_every or 500),
+        save_total_limit=1,
         bf16=True,
         gradient_checkpointing=True,
         report_to=[],
@@ -121,7 +126,17 @@ def main():
     )
 
     trainer = Trainer(model=model, args=targs, train_dataset=ds, data_collator=collate)
-    trainer.train()
+    ckpt_root = os.path.join(args.out, "_ckpt")
+    resume = any(n.startswith("checkpoint-") for n in os.listdir(ckpt_root)) if os.path.isdir(ckpt_root) else False
+    print("resume:", resume, flush=True)
+    trainer.train(resume_from_checkpoint=resume)
+
+    # peft 保存时会尝试写 model card，缺 Jinja2 会抛 ImportError；这里绕过
+    try:
+        import peft.peft_model as _pm
+        _pm.create_or_update_model_card = lambda *a, **k: None
+    except Exception:
+        pass
 
     adapter = os.path.join(args.out, "adapter")
     model.save_pretrained(adapter)

@@ -120,8 +120,8 @@ class CompactSystemTest(unittest.TestCase):
 
     def test_full_keeps_examples(self):
         s = self._sys(False)
-        self.assertIn("【语气示例】", s)
-        self.assertIn("我是 Aster（星 AI）", s)
+        self.assertIn("本地约束", s)
+        self.assertNotIn("【语气示例】", s)
 
 
 class PromptBudgetTest(unittest.TestCase):

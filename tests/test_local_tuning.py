@@ -114,9 +114,10 @@ class CopiedExampleTest(unittest.TestCase):
         self.assertTrue(core.AI_Agent._copied_example("我在，星。", "你觉得星是个什么样的人"))
 
     def test_local_system_carries_examples(self):
+        """语气示例已移除：本地 system 只留人格与短规矩。"""
         sys_text = Fake()._local_system("人格")
-        for ex in core.AI_Agent.STYLE_EXAMPLES:
-            self.assertIn(ex, sys_text)
+        self.assertNotIn("【语气示例】", sys_text)
+        self.assertIn("本地约束", sys_text)
 
 
 if __name__ == "__main__":

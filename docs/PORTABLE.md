@@ -29,7 +29,7 @@ python -B tools\make_portable.py --out D:\AsterAI-portable `
 | soul 里不写绝对路径 | `model_path` / `engine_dir` / `brain.engine_dir` 都存相对 **HOME_DIR**（`data\`）的写法，如 `..\engine\models\aster-3b-v1.0.0.q4_K_M.gguf` |
 | 解析顺序 | 环境变量 `ASTER_ENGINE_DIR`（最高）→ `soul["engine_dir"]` → `data\engine` → `app\engine` |
 | 记的模型不见了 | 先按 `soul["brain"]["model"]` 的文件名在 `engine\models` 里找；还找不到才按目录里其它模型继续，并**在日志里点明**（不会静默退回旧底座） |
-| 旧底座命名 | 旧 Qwen2.5 3B 一律叫 `aster-3b-qwen25-legacy.q4_K_M.gguf`；`embedded_model_path()` 只在「没有别的模型」时才选它 |
+| 旧底座命名 | 旧 Qwen2.5 3B 曾叫 `aster-3b-qwen25-legacy.q4_K_M.gguf`；**2026-11-29 已按用户要求连同原始 Qwen 底座一并清除**，不再有这条兜底 |
 | 一次性迁移 | `python -B tools\migrate_relative.py --home <目录>` 先预演，加 `--apply` 才写（写前自动备份 soul） |
 
 检查一个目录是否可搬移：
@@ -49,7 +49,8 @@ python -B tools\verify_runtime.py --root <目录> --skip-smoke
 ## 四、换大脑、换机器
 
 - 换大脑：把新 `.gguf` 放进 `engine\models\`，应用里 `/导入大脑 <目录或 gguf>`（会写成相对路径），重启生效；
-- 回旧脑：把 `engine\models\aster-3b-qwen25-legacy.q4_K_M.gguf` 通过 `/导入大脑` 指回去即可；
+- 回火种：旧 Qwen 兜底已清除（2026-11-29）；要回退版本，把对应 GGUF 放进 `models\` 再用 `/导入大脑` 指过去，
+  原生火种在 `D:\office\AsterAI\_train\SEED\aster-41l`（只读，可重新转换量化）；
 - 换机器：整目录拷贝 → 双击 `启动.bat`；没有独立显卡时 `set ASTER_PROFILE=igpu`（或 `low`）；
 - 手机上不跑这包：见 `docs/architecture/121mL.md`（3.5B Q4 不适合手机内存，mL 线从 Q3_K_M 起步）。
 
