@@ -191,3 +191,9 @@ python tests/smoke_gui.py                 # 真开一次窗口，检查面板与
 - 架构见 [`docs/architecture.md`](docs/architecture.md)；
 - 项目来路与我的自述见 [`docs/WITNESS.md`](docs/WITNESS.md)（见证者手记）；
 - 历史对话可翻阅：`python tools/witness.py --list`，导出件在 [`docs/history/`](docs/history/README.md)。
+---
+
+## 下载
+
+- 源码包与校验：Gitee Releases <https://gitee.com/Asters-home/aster-ai/releases>
+- 模型包（2.86 GB，切两片）：GitHub Releases <https://github.com/Aster-CN/Aster-AI/releases>（待网络恢复后补传）
