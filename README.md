@@ -197,3 +197,24 @@ python tests/smoke_gui.py                 # 真开一次窗口，检查面板与
 
 - 源码包与校验：Gitee Releases <https://gitee.com/Asters-home/aster-ai/releases>
 - 模型包（2.86 GB，切两片）：GitHub Releases <https://github.com/Aster-CN/Aster-AI/releases>（待网络恢复后补传）
+
+## 文件清单（2026-12-09）
+
+| 文件 | 大小 | 是什么 |
+|---|---|---|
+| ster-3b-v6.q4_K_M.gguf | 2.16 GB | 可直接跑的本体（llama.cpp / Ollama 均可） |
+| ase/aster-41l/ | 6.94 GB | 原生火种（41 层 HF 权重，2 分片），训练起点 |
+| ase/mix7030/ | 6.94 GB | 稳定升级底座（comp1 70% + 火种 30%，4 分片），默认训练底座 |
+| engine-cuda13.zip | 0.53 GB | 配套引擎（CUDA 13，解压即用） |
+| AsterAI-v1.0.7-src.7z | 1.0 MB | 框架源码与文档 |
+| checksums.sha256 | 363 B | 上述文件的校验和 |
+
+下载：
+
+`ash
+# 只下能跑的本体
+modelscope download --model AsterNEXT/AsterAI-NEXT-Me aster-3b-v6.q4_K_M.gguf --local_dir .
+
+# 连权重底座一起
+modelscope download --model AsterNEXT/AsterAI-NEXT-Me --local_dir ./NEXT-Me
+`
