@@ -80,7 +80,7 @@ modelscope download --model AsterNEXT/AsterAI-NEXT-Me --local_dir ./NEXT-Me
 Aster 火种 SEED/aster-41l（原生 41 层，自家语料续训）
   ├─ comp1（通用语料 10,677 + 陪伴 475）→ 陪伴 36/36，121 6/14
   │    └─ mix7030（comp1 70% + 火种 30%）→ 更稳、不呛，默认底座
-  └─ 4B 实验（49 层，同源上加层）→ 已愈合，待评
+  └─ 4B 实验（49 层，同源上加层）→ 已评估：121 5/14、身份 2/20，未过线，仅存档
 ```
 
 关键事实：

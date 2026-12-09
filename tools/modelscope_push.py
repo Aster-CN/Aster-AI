@@ -1,23 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把 AsterAI 权重推到魔搭（ModelScope），全程走命令行 + git-lfs，不依赖网页。
+"""魔搭（ModelScope）上传器：只用 API + git-lfs，不依赖网页。
 
-为什么不用网页：用户反馈魔搭页面经常白屏。这里只用 API + git 协议。
-
-准备：
-    1. 在 https://modelscope.cn/my/myaccesstoken 生成访问令牌（只需一次）
-    2. 设置环境变量：$env:MS_TOKEN='xxxx'
+认证流程（2026-12 实测）：
+    POST /api/v1/login  {"AccessToken": "<ms-...>"}  → Data.AccessToken（会话令牌）
+    之后所有请求带 Authorization: Bearer <会话令牌>
 
 用法：
-    python -B tools\\modelscope_push.py --check                     # 只验证令牌
-    python -B tools\\modelscope_push.py --repo AsterAI-NEXT-Me      # 建仓 + 上传
-    python -B tools\\modelscope_push.py --repo AsterAI-NEXT-Me --files <路径> [...]
-
-默认上传：
-    D:\\AsterAI\\models\\aster-3b-v6.q4_K_M.gguf
-    dist\\release\\AsterAI-v1.0.7-src.7z
-    dist\\release\\checksums.sha256
-    docs\\models\\模型卡.md（若存在）
+    set MS_TOKEN=ms-xxxx
+    python -B tools\\modelscope_push.py --check
+    python -B tools\\modelscope_push.py --repo AsterAI-NEXT-Me --create
+    python -B tools\\modelscope_push.py --repo AsterAI-NEXT-Me --files a.gguf b.zip
+    python -B tools\\modelscope_push.py --repo AsterAI-NEXT-Me --files a.gguf --only-git
 """
 from __future__ import annotations
 
@@ -33,128 +27,138 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-API = "https://www.modelscope.cn/api/v1"
+BASE = "https://www.modelscope.cn"
+API = f"{BASE}/api/v1"
 HOST = "www.modelscope.cn"
 DEFAULT_FILES = [
     Path(r"D:\AsterAI\models\aster-3b-v6.q4_K_M.gguf"),
+    ROOT / "dist" / "release" / "engine-cuda13.zip",
     ROOT / "dist" / "release" / "AsterAI-v1.0.7-src.7z",
     ROOT / "dist" / "release" / "checksums.sha256",
     ROOT / "docs" / "models" / "模型卡.md",
 ]
 
 
-def token() -> str:
-    t = os.environ.get("MS_TOKEN", "").strip()
-    if not t:
-        raise SystemExit("缺少环境变量 MS_TOKEN（魔搭访问令牌）")
-    return t
+class MS:
+    def __init__(self, token: str):
+        self.token = token
+        self.access = ""
 
-
-def api(path: str, method: str = "GET", payload: dict | None = None, tok: str | None = None) -> dict:
-    url = f"{API}{path}"
-    data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(url, data=data, method=method)
-    req.add_header("Content-Type", "application/json")
-    if tok:
-        req.add_header("Authorization", f"Bearer {tok}")
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            body = r.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "replace")
-        raise SystemExit(f"HTTP {e.code} {path}: {body[:400]}")
-    return json.loads(body or "{}")
-
-
-def whoami(tok: str) -> dict:
-    for path in ("/users/me", "/auth/me", "/user/me"):
+    def _req(self, path: str, method: str = "GET", payload=None, auth: bool = True) -> dict:
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(f"{API}{path}", data=data, method=method)
+        req.add_header("Content-Type", "application/json")
+        if auth and self.access:
+            req.add_header("Authorization", f"Bearer {self.access}")
         try:
-            data = api(path, tok=tok)
-            if data:
-                return data
-        except SystemExit:
-            continue
-    raise SystemExit("令牌校验失败：三个 me 接口都不通，请确认令牌有效")
+            with urllib.request.urlopen(req, timeout=120) as r:
+                body = r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")
+            raise SystemExit(f"HTTP {e.code} {method} {path}: {body[:400]}")
+        try:
+            return json.loads(body)
+        except json.JSONDecodeError:
+            raise SystemExit(f"非 JSON 响应 {path}: {body[:200]}")
 
 
-def ensure_repo(tok: str, name: str, license_: str = "Apache-2.0") -> str:
-    me = whoami(tok)
-    user = (me.get("Data") or me.get("data") or {}).get("Name") or (me.get("Data") or {}).get("name") or "?"
-    print(f"账号：{user}")
+def login(ms: MS) -> dict:
+    r = ms._req("/login", "POST", {"AccessToken": ms.token}, auth=False)
+    if not r.get("Success"):
+        raise SystemExit(f"登录失败：{r}")
+    ms.access = r["Data"]["AccessToken"]
+    return r["Data"]
+
+
+def run(cmd: list[str], cwd: Path | None = None, quiet: bool = False) -> subprocess.CompletedProcess:
+    r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"命令失败（{r.returncode}）：{' '.join(cmd)}\n{r.stdout[-600:]}\n{r.stderr[-600:]}")
+    if not quiet:
+        tail = (r.stdout or r.stderr or "").strip().splitlines()[-1:] or [""]
+        print("   ", tail[0][:160])
+    return r
+
+
+def ensure_repo(ms: MS, name: str, username: str, license_: str = "Apache-2.0") -> str:
     payload = {
         "Name": name,
         "License": license_,
-        "Visibility": 1,          # 1 = 公开
-        "Description": "AsterAI NEXT Me 本地模型与引擎（陪伴型智能体，自有语料自研 SFT）",
+        "Visibility": 1,
+        "Description": "AsterAI NEXT Me：陪伴型智能体的本地权重与引擎（自有语料、自研 SFT、非蒸馏）",
         "ModelType": "text-generation",
     }
     try:
-        api("/models", "POST", payload, tok=tok)
-        print(f"已创建模型仓库 {user}/{name}")
+        r = ms._req("/models", "POST", payload)
+        print(f"建仓返回：{json.dumps(r, ensure_ascii=False)[:220]}")
     except SystemExit as e:
-        msg = str(e)
-        if "409" in msg or "exist" in msg.lower():
-            print(f"模型仓库已存在：{user}/{name}")
-        else:
-            raise
-    return f"{user}/{name}"
+        if "exist" not in str(e).lower() and "409" not in str(e):
+            print(f"建仓提示：{str(e)[:200]}")
+    return f"{username}/{name}"
 
 
-def run(cmd: list[str], cwd: Path | None = None) -> str:
-    r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise SystemExit(f"命令失败：{' '.join(cmd)}\n{r.stdout[-800:]}\n{r.stderr[-800:]}")
-    return r.stdout
-
-
-def push(repo_id: str, tok: str, files: list[Path]) -> None:
-    missing = [str(f) for f in files if not f.exists()]
-    if missing:
-        print("跳过不存在的文件：", *missing, sep="\n  ")
+def push(ms: MS, repo_id: str, files: list[Path], username: str) -> None:
     files = [f for f in files if f.exists()]
+    missing = [str(f) for f in DEFAULT_FILES if not f.exists()]
     if not files:
         raise SystemExit("没有可上传的文件")
+    for f in files:
+        print(f"  · {f.name}  {f.stat().st_size / 1e9:.2f} GB")
 
-    workdir = Path(tempfile.mkdtemp(prefix="ms-"))
+    work = Path(tempfile.mkdtemp(prefix="ms-push-"))
     try:
-        url = f"https://oauth2:{tok}@{HOST}/{repo_id}.git"
+        url = f"https://{username}:{ms.access}@{HOST}/{repo_id}.git"
         print(f"克隆 {repo_id} …")
-        run(["git", "clone", "--depth", "1", url, str(workdir / "repo")])
-        repo = workdir / "repo"
-        run(["git", "lfs", "install", "--local"], cwd=repo)
+        run(["git", "clone", "--depth", "1", url, str(work / "repo")], quiet=True)
+        repo = work / "repo"
+        run(["git", "lfs", "install", "--local"], cwd=repo, quiet=True)
         for f in files:
-            pattern = f"*.{f.suffix.lstrip('.')}" if f.suffix else f.name
-            run(["git", "lfs", "track", pattern], cwd=repo)
+            ext = f.suffix.lower()
+            pattern = f"*{ext}" if ext else f.name
+            run(["git", "lfs", "track", pattern], cwd=repo, quiet=True)
         for f in files:
-            dest = repo / f.name
-            print(f"复制 {f.name} ({f.stat().st_size / 1e9:.2f} GB) …")
-            shutil.copy2(f, dest)
-        run(["git", "add", "-A"], cwd=repo)
+            print(f"复制 {f.name} …")
+            shutil.copy2(f, repo / f.name)
+        run(["git", "add", "-A"], cwd=repo, quiet=True)
         run(["git", "-c", "user.name=Aster", "-c", "user.email=3846300706@qq.com",
-             "commit", "-m", "release: NEXT Me beta 0.3 模型与引擎"], cwd=repo)
-        print("推送 LFS 对象（大文件，耐心等）…")
-        run(["git", "push", "origin", "HEAD"], cwd=repo)
-        print(f"完成：https://{HOST}/models/{repo_id}")
+             "commit", "-m", "release: NEXT Me beta 0.3 —— 权重/引擎/源码/模型卡"], cwd=repo, quiet=True)
+        print("推送（LFS 大文件，可能要几分钟）…")
+        r = subprocess.run(["git", "push", "origin", "HEAD:master"], cwd=str(repo),
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            print("master 推送失败，试 main：", (r.stderr or "")[-300:])
+            run(["git", "push", "origin", "HEAD:main"], cwd=repo, quiet=True)
+        print(f"完成：{BASE}/models/{repo_id}")
     finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--repo", default="AsterAI-NEXT-Me")
+    ap.add_argument("--create", action="store_true")
     ap.add_argument("--files", nargs="*")
     args = ap.parse_args()
 
-    tok = token()
+    tok = os.environ.get("MS_TOKEN", "").strip()
+    if not tok:
+        raise SystemExit("缺少 MS_TOKEN 环境变量（魔搭访问令牌）")
+
+    ms = MS(tok)
+    info = login(ms)
+    username = info.get("Username", "")
+    print(f"登录成功：{username}  {info.get('Email', '')}")
+
     if args.check:
-        me = whoami(tok)
-        print("令牌有效：", json.dumps(me, ensure_ascii=False)[:200])
         return 0
 
-    repo_id = ensure_repo(tok, args.repo)
+    repo_id = f"{username}/{args.repo}"
+    if args.create:
+        repo_id = ensure_repo(ms, args.repo, username)
+
     files = [Path(p) for p in args.files] if args.files else DEFAULT_FILES
-    push(repo_id, tok, files)
+    push(ms, repo_id, files, username)
     return 0
 
 
