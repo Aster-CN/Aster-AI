@@ -6,6 +6,9 @@ import requests, re, os, sys, threading, subprocess, base64, time, ntplib, json,
 import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback, queue, hashlib
 import numpy as np, gc
 
+MODEL_REPO = "AsterNEXT/AsterAI-NEXT-Me"
+MODEL_PAGE = f"https://www.modelscope.cn/models/{MODEL_REPO}"
+
 # 启动计时：从进程导入这一刻起算，给「启动链路」实验用（分段写进 logs/agent.log）
 _PROC_T0 = time.time()
 _IMPORT_S = _PROC_T0 - _MODULE_T0
@@ -6072,6 +6075,7 @@ class AI_Agent:
                     ("✏️ 修改人格", self.prompt_p),
                 ]),
                 ("本地引擎", [
+                    ("⤓ 下载最新模型", self.open_model_download_panel),
                     ("🖥️ 尝试启用本地", self.try_enable_local),
                     ("📥 导入本地模型", self.import_local_model),
                     ("🧪 测试候选版", self.test_candidate),
@@ -6107,6 +6111,111 @@ class AI_Agent:
                 grid.columnconfigure(0, weight=1)
                 grid.columnconfigure(1, weight=1)
         self._singleton_window("_win_set", "设置", "560x760", build)
+
+    # ---- 模型下载（魔搭，默认最新版） ----
+    def open_model_download_panel(self):
+        def build(p):
+            p.configure(bg=UI_BG)
+            tk.Label(p, text="下载模型", font=FONT_TITLE, bg=UI_BG, fg=UI_TEXT).pack(anchor="w", padx=18, pady=(14, 2))
+            tk.Label(p, text=f"默认最新版 · {MODEL_REPO}", font=("Microsoft YaHei UI", 8),
+                     bg=UI_BG, fg=UI_MUTED).pack(anchor="w", padx=18)
+            card = tk.Frame(p, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
+            card.pack(fill=tk.X, padx=18, pady=10)
+            ver = tk.Label(card, text="正在检查最新版…", font=FONT_UI_B, bg=UI_CARD, fg=UI_TEXT,
+                           anchor="w", justify="left", wraplength=470)
+            ver.pack(fill=tk.X, padx=12, pady=(10, 4))
+            link = tk.Label(card, text=MODEL_PAGE, font=("Microsoft YaHei UI", 8), bg=UI_CARD,
+                            fg=UI_ACCENT_DK, cursor="hand2", anchor="w")
+            link.pack(fill=tk.X, padx=12)
+            link.bind("<Button-1>", lambda e: os.startfile(MODEL_PAGE))
+            prog = tk.Label(card, text="", font=("Microsoft YaHei UI", 8), bg=UI_CARD, fg=UI_MUTED,
+                            anchor="w", justify="left", wraplength=470)
+            prog.pack(fill=tk.X, padx=12, pady=(4, 10))
+            row = tk.Frame(p, bg=UI_BG)
+            row.pack(fill=tk.X, padx=18, pady=4)
+            self._flat_button(row, "⬇ 下载并安装最新版", lambda: self._mdl_start(None, True, prog), padx=14, pady=7).pack(side=tk.LEFT, padx=(0, 6))
+            self._flat_button(row, "📦 仅下载", lambda: self._mdl_start(None, False, prog), padx=14, pady=7).pack(side=tk.LEFT, padx=(0, 6))
+            self._flat_button(row, "📥 导入本地文件", self.import_local_model, padx=14, pady=7).pack(side=tk.LEFT)
+            tk.Label(p, text="下载到 home\\models；装完自动备份 soul 并重启引擎。",
+                     font=("Microsoft YaHei UI", 8), bg=UI_BG, fg=UI_MUTED).pack(anchor="w", padx=18, pady=(8, 0))
+            self._mdl_ver_lbl = ver
+            self._mdl_prog_lbl = prog
+            threading.Thread(target=self._mdl_load_manifest, daemon=True).start()
+        self._singleton_window("_win_mdl", "下载模型", "600x330", build)
+
+    def _mdl_load_manifest(self):
+        def fail(msg):
+            self.root.after(0, lambda m=msg: self._mdl_ver_lbl.config(text=m))
+
+        try:
+            import model_fetch
+            m = model_fetch.fetch_manifest(MODEL_REPO)
+        except Exception as exc:  # noqa: BLE001
+            fail(f"检查失败：{exc}（可点链接手动下载后「导入本地文件」）")
+            return
+        self._mdl_manifest = m
+        size = float(m.get("size") or 0)
+        name = os.path.basename(str(m.get("gguf", "")))
+        txt = f"最新版 {m.get('version', '?')} · {name} · {size / 1e9:.2f} GB · sha256 {(m.get('sha256') or '')[:12]}…"
+        self.root.after(0, lambda t=txt: self._mdl_ver_lbl.config(text=t))
+
+    def _mdl_start(self, file_path, install, prog_lbl):
+        m = getattr(self, "_mdl_manifest", None) or {}
+        fp = file_path or m.get("gguf")
+        if not fp:
+            prog_lbl.config(text="还没拿到最新版清单，稍等；也可点链接手动下载后「导入本地文件」")
+            return
+        dest = os.path.join(HOME_DIR, "models")
+        os.makedirs(dest, exist_ok=True)
+        sha = m.get("sha256") or ""
+        if file_path:
+            sha = ""
+
+        def work():
+            try:
+                import model_fetch
+                last = {"t": 0.0}
+
+                def prog(done, total):
+                    now = time.time()
+                    if now - last["t"] > 0.5:
+                        last["t"] = now
+                        pct = done * 100 / total if total else 0
+                        txt = f"下载中 {pct:.1f}%（{done / 1e9:.2f} / {total / 1e9:.2f} GB）"
+                        self.root.after(0, lambda t=txt: prog_lbl.config(text=t))
+
+                path = model_fetch.download(MODEL_REPO, fp, dest, expected_sha256=sha, progress=prog)
+                msg = f"下载完成：{os.path.basename(str(path))}"
+                if install:
+                    msg += self._install_downloaded(str(path))
+                self.root.after(0, lambda m=msg: prog_lbl.config(text=m))
+            except Exception as exc:  # noqa: BLE001
+                msg = f"失败：{exc}"
+                self.root.after(0, lambda m=msg: prog_lbl.config(text=m))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _install_downloaded(self, path):
+        try:
+            backup = SOUL_JSON + time.strftime(".backup-%Y%m%d-%H%M%S")
+            shutil.copy2(SOUL_JSON, backup)
+            soul = load_json(SOUL_JSON, dict(DEFAULT_SOUL))
+            soul["model_path"] = rel_to_home(path)
+            if not soul.get("engine_dir"):
+                here = os.path.dirname(path)
+                for cand in (here, os.path.dirname(here), os.path.join(os.path.dirname(here), "engine")):
+                    if any(os.path.exists(os.path.join(cand, n)) for n in ("llama-server.exe", "llama-server")):
+                        soul["engine_dir"] = rel_to_home(cand)
+                        break
+            soul["local_ready"] = False
+            save_json(SOUL_JSON, soul)
+            self.soul = soul
+            apply_brain_paths(soul)
+            stop_embedded()
+            ok = start_embedded(timeout=240)
+            return ("；soul 已更新，引擎已重启" if ok else "；soul 已更新，但引擎没起来（重启 Aster 再试）") + f"；备份 {os.path.basename(backup)}"
+        except Exception as exc:  # noqa: BLE001
+            return f"；soul 写入失败：{exc}"
 
     def toggle_mod(self, mid, parent=None):
         """启用/停用某个 MOD（面板按钮和自检脚本共用）。返回 (ok, 提示)。"""

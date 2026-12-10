@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import sys
@@ -110,6 +111,23 @@ def download(repo_id: str, file_path: str, dest_dir: str | Path, *,
             raise OSError(f"校验失败：期望 {expected_sha256[:16]}…，实际 {actual[:16]}…")
     os.replace(part, final)
     return final
+
+
+def fetch_manifest(repo_id: str, file: str = "latest.json", revision: str = "master") -> dict:
+    """读仓库根的 latest.json（默认最新版清单）。"""
+    url = build_url(repo_id, file, revision)
+    try:
+        with _open(url, 0) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        raise OSError(f"没有找到 {file}（HTTP {exc.code}）") from exc
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
+        raise OSError(f"{file} 不是合法 JSON") from exc
+    if not isinstance(data, dict) or not data.get("gguf"):
+        raise OSError(f"{file} 缺少 gguf 字段")
+    return data
 
 
 def sha256_of(path: str | Path) -> str:

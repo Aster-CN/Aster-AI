@@ -1,0 +1,8 @@
+{
+  "version": "1.0.7",
+  "gguf": "aster-3b-v6.q4_K_M.gguf",
+  "sha256": "2651bf217deaff85af6de8bf206e92ab170aa70de469f256f219388f52ccf0aa",
+  "size": 2164641696,
+  "page": "https://www.modelscope.cn/models/AsterNEXT/AsterAI-NEXT-Me",
+  "updated": "2026-12-10"
+}
