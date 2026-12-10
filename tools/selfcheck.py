@@ -37,6 +37,9 @@ def run(home: str, net: bool = True) -> dict:
 
     add("运行区存在", os.path.isdir(home), home)
     entry = os.path.join(home, "agent_gui.py")
+    exe_entry = os.path.join(home, "AsterAI-NEXT-Me.exe")
+    if not os.path.exists(entry) and os.path.exists(exe_entry):
+        entry = exe_entry
     add("GUI 入口", os.path.exists(entry), entry)
 
     soul_path = os.path.join(home, "aster_soul.json")

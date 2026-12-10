@@ -55,6 +55,11 @@ def main() -> int:
         return r.returncode
 
     out = os.path.join(ROOT, "dist", NAME)
+    # 版本清单要放在 exe 旁边（自检/更新检查都从 home 读）
+    for f in ("VERSION", "latest.json"):
+        src = os.path.join(ROOT, f)
+        if os.path.exists(src):
+            shutil.copy2(src, os.path.join(out, f))
     exe = os.path.join(out, f"{NAME}.exe")
     print("exe:", exe, os.path.getsize(exe) if os.path.exists(exe) else "缺失")
     total = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(out) for f in fs)
