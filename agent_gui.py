@@ -2844,8 +2844,16 @@ class AI_Agent:
     def _build_ui(self):
         root = self.root
         root.configure(bg=UI_BG)
-        root.minsize(940, 700)
-        root.geometry((self.soul.get("ui") or {}).get("geometry") or "1040x920")
+        root.minsize(1040, 720)
+        _geom = (self.soul.get("ui") or {}).get("geometry") or "1120x920"
+        try:
+            _w, _rest = str(_geom).lower().split("x", 1)
+            _h = int(_rest.split("+")[0].split("-")[0])
+            if int(_w) < 1040:
+                _geom = f"1040x{_h}"
+        except (ValueError, TypeError):
+            _geom = "1120x920"
+        root.geometry(_geom)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
         try:
             self.root.tk.call("tk", "scaling", max(1.0, self.root.winfo_fpixels("1i") / 96.0))
@@ -2868,13 +2876,12 @@ class AI_Agent:
         # ---- 工具栏 ----
         tools = tk.Frame(header, bg=UI_CARD)
         tools.pack(fill=tk.X, padx=14, pady=(0, 10))
+        # 调试/降级开关放在「副身份」行右侧：工具栏按钮多，窗口一窄就会被挤掉
         for text, cmd in (("📖 指令", self.open_cmd_panel), ("⚙ 设置", self.open_set_panel),
                           ("🧩 MOD", self.open_mod_panel),
                           ("💗 陪伴", self.toggle_companion), ("🤖 Agent", self.toggle_agent_mode),
                           ("📋 启动", self.open_boot_panel), ("✚ 新对话", self.clear_chat)):
             self._flat_button(tools, text, cmd).pack(side=tk.LEFT, padx=(0, 6))
-        self._toggle(tools, "🐞 调试", self.debug_var, self._on_toggle_debug).pack(side=tk.RIGHT, padx=(6, 0))
-        self._toggle(tools, "🔁 降级", self.fallback_var, self.save_fallback).pack(side=tk.RIGHT, padx=(6, 0))
 
         # ---- 副身份 ----
         sub = tk.Frame(root, bg=UI_BG)
@@ -2887,6 +2894,8 @@ class AI_Agent:
         self._flat_button(sub, "应用", self.apply_sub_identity, padx=8, pady=2).pack(side=tk.LEFT, padx=6)
         self.sub_label = tk.Label(sub, text="当前：纯 Aster", font=FONT_UI_S, bg=UI_BG, fg=UI_DEBUG)
         self.sub_label.pack(side=tk.LEFT, padx=4)
+        self._toggle(sub, "🔁 降级", self.fallback_var, self.save_fallback).pack(side=tk.RIGHT, padx=(6, 0))
+        self._toggle(sub, "🐞 调试", self.debug_var, self._on_toggle_debug).pack(side=tk.RIGHT, padx=(6, 0))
 
         # ---- 状态栏（先占底部，再放输入区，最后让对话区吃满剩余）----
         status = tk.Frame(root, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
