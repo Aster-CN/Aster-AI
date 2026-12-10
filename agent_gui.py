@@ -132,6 +132,13 @@ LOG_KEEP_LINES = 2000
 OLLAMA_BASE = "http://127.0.0.1:11434"
 REQUEST_TIMEOUT = (5, 30)
 APP_VERSION = "1.0.9"
+DEFAULT_DEBUG = False      # 调试面板默认关：日志照写，界面不刷
+DEFAULT_FALLBACK = False   # 云端兜底默认关：失败就让用户看见，不偷偷换后端
+
+def parse_version(text):
+    """从「v1.0.9 · Aster models NEXT Me Q4-v0.1.0」里取出 1.0.9；取不到返回空串。"""
+    m = re.search(r"\d+\.\d+\.\d+", str(text or ""))
+    return m.group(0) if m else ""
 
 # 内嵌本地大脑（自训）的身份牌：模型名 / ollama 里的 id / 原始基底 / 训练版本
 LOCAL_BRAIN = {
@@ -2740,7 +2747,7 @@ class AI_Agent:
         self._companion_init()
 
         self.is_processing = False
-        self._debug_on = True
+        self._debug_on = DEFAULT_DEBUG
         self.current_sub_identity = None
         self._input_history = []
         self._hist_idx = -1
@@ -2748,8 +2755,8 @@ class AI_Agent:
         self._ui_queue = queue.Queue()
 
         self.backend_var = tk.StringVar(value=self.soul.get("active_backend", "cloud"))
-        self.fallback_var = tk.BooleanVar(value=bool(self.soul.get("auto_fallback", True)))
-        self.debug_var = tk.BooleanVar(value=True)
+        self.fallback_var = tk.BooleanVar(value=bool(self.soul.get("auto_fallback", DEFAULT_FALLBACK)))
+        self.debug_var = tk.BooleanVar(value=DEFAULT_DEBUG)
 
         self._build_ui()
         self._update_status()
@@ -2862,7 +2869,8 @@ class AI_Agent:
         tools = tk.Frame(header, bg=UI_CARD)
         tools.pack(fill=tk.X, padx=14, pady=(0, 10))
         for text, cmd in (("📖 指令", self.open_cmd_panel), ("⚙ 设置", self.open_set_panel),
-                          ("🧩 MOD", self.open_mod_panel), ("引擎", self.restart_btn),
+                          ("🧩 MOD", self.open_mod_panel),
+                          ("💗 陪伴", self.toggle_companion), ("🤖 Agent", self.toggle_agent_mode),
                           ("📋 启动", self.open_boot_panel), ("✚ 新对话", self.clear_chat)):
             self._flat_button(tools, text, cmd).pack(side=tk.LEFT, padx=(0, 6))
         self._toggle(tools, "🐞 调试", self.debug_var, self._on_toggle_debug).pack(side=tk.RIGHT, padx=(6, 0))
@@ -4422,6 +4430,7 @@ class AI_Agent:
 
     def _companion_init(self):
         self._comp_state = None
+        self._companion_state = "on" if self._companion_on() else "off"
         self._comp_state_path = os.path.join(CURRENT_DIR, "data", "companion_state.json")
         self._comp_diary_path = os.path.join(CURRENT_DIR, "data", "companion_diary.json")
         if not self._companion_on():
@@ -4579,6 +4588,27 @@ class AI_Agent:
                 self.log("系统", "❌ 启动失败。")
             self._input_state(True)
         threading.Thread(target=run, daemon=True).start()
+
+    def toggle_companion(self):
+        """陪伴模式（实验）：开关 soul.companion.enabled；开启后注入阶段语气、记相处日记。"""
+        self._boot_finish()
+        comp = self.soul.setdefault("companion", {})
+        on = not bool(comp.get("enabled"))
+        comp["enabled"] = on
+        save_json(SOUL_JSON, self.soul)
+        self._companion_init()
+        self.log("系统", ("💗 陪伴模式（实验）已开启" if on else "💗 陪伴模式（实验）已关闭")
+                 + "（三态开关见 121Pro 文档）")
+
+    def toggle_agent_mode(self):
+        """Agent 模式（实验）：121Pro 路由；总闸未解时只保留 aster 一个发声者。"""
+        self._boot_finish()
+        on = not bool(self.soul.get("agent_mode"))
+        self.soul["agent_mode"] = on
+        self.soul["hybrid_strategy"] = "agent" if on else ""
+        save_json(SOUL_JSON, self.soul)
+        note = "（实验：MOD Agent 仍锁，仅 aster 发声）" if AGENT_MODE_LOCKED else ""
+        self.log("系统", ("🤖 Agent 模式已开启" if on else "🤖 Agent 模式已关闭") + note)
 
     def clear_chat(self):
         self.chat.config(state="normal"); self.chat.delete(1.0, tk.END); self.chat.config(state="disabled")
@@ -6294,7 +6324,7 @@ class AI_Agent:
             path = os.path.join(HOME_DIR, name)
             try:
                 with open(path, encoding="utf-8") as f:
-                    return f.read().strip() or "?"
+                    return parse_version(f.read()) or "?"
             except OSError:
                 continue
         return "?"
