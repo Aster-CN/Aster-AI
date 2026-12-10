@@ -186,28 +186,52 @@ python tests/smoke_gui.py                 # 真开一次窗口，检查面板与
 - 历史对话可翻阅：`python tools/witness.py --list`，导出件在 [`docs/history/`](docs/history/README.md)。
 ---
 
-## 下载
+## 下载与安装
 
-- 源码包与校验：Gitee Releases <https://gitee.com/Asters-home/aster-ai/releases>
-- 模型包（2.86 GB，切两片）：GitHub Releases <https://github.com/Aster-CN/Aster-AI/releases>（待网络恢复后补传）
+- 模型与全部发行文件（ModelScope）：<https://www.modelscope.cn/models/AsterNEXT/AsterAI-NEXT-Me>
+- 框架源码：Gitee <https://gitee.com/Asters-home/aster-ai> · GitHub <https://github.com/Aster-CN/Aster-AI>
 
-## 文件清单（2026-12-09）
+### 使用说明（便携版）
+
+1. 从 ModelScope 下载模型 `Aster-models-NEXT-Me-Q4-v0.1.0.gguf`（约 2.16 GB）；
+2. 下载引擎 `engine/engine-windows-x64.zip`（约 581 MB）并解压到程序的 `engine/` 目录；
+3. 解压便携包 `Aster-models-NEXT-Me-Q4-v0.1.0-windows-x64.zip`，双击里面的 exe；
+4. 首次启动会自检：有 NVIDIA 显卡则自动走 GPU（需驱动与 CUDA 运行库，包内自带），没有则自动回落 CPU；
+5. 自检可随时手动跑：`python tools\selfcheck.py --home .`（13 项全绿才算就绪）；
+6. 模型文件放 `models/` 下即可被 `latest.json` 指向的路径找到；缺失时界面会提示下载。
+
+### 显卡 / CPU 支持
+
+- **NVIDIA（推荐）**：RTX 20 系及以上，显存 ≥ 6 GB 可跑 Q4 推理；8 GB 可做 LoRA 训练；
+- **CPU 兜底**：Intel 12 代及以上（含 AVX2）可跑，约 7 tok/s；AMD 未验证，不保证；
+- 显存不足时引擎会拒绝启动并回落到 CPU，不会崩溃。
+
+### 常见问题
+
+- **双击没反应**：先看 `data/logs/` 里的日志；多数是模型或引擎没放对路径；
+- **自检报 GPU 库缺失**：重新解压 `engine-windows-x64.zip`，确保 `ggml-cuda.dll` 与 `cudart64_13.dll` 在 `engine/` 根目录；
+- **下载慢**：ModelScope 单个大文件约 1 MB/s，模型约 30 分钟；引擎约 8 分钟；
+- **杀软拦截**：PyInstaller 打包的 exe 偶报误杀，加白名单即可，源码可自行构建。
+
+## 文件清单（2026-12-10）
 
 | 文件 | 大小 | 是什么 |
 |---|---|---|
-| ster-3b-v6.q4_K_M.gguf | 2.16 GB | 可直接跑的本体（llama.cpp / Ollama 均可） |
-| ase/aster-41l/ | 6.94 GB | 原生火种（41 层 HF 权重，2 分片），训练起点 |
-| ase/mix7030/ | 6.94 GB | 稳定升级底座（comp1 70% + 火种 30%，4 分片），默认训练底座 |
-| engine-cuda13.zip | 0.53 GB | 配套引擎（CUDA 13，解压即用） |
-| AsterAI-v1.0.7-src.7z | 1.0 MB | 框架源码与文档 |
-| checksums.sha256 | 363 B | 上述文件的校验和 |
+| `Aster-models-NEXT-Me-Q4-v0.1.0.gguf` | 2.16 GB | 可直接跑的本体（llama.cpp / Ollama 均可） |
+| `base/aster-41l/` | 6.94 GB | 原生火种（41 层 HF 权重，2 分片），训练起点 |
+| `base/mix7030/` | 6.94 GB | 稳定升级底座（comp1 70% + 火种 30%，4 分片），默认训练底座 |
+| `engine/engine-windows-x64.zip` | 581 MB | 配套引擎（CUDA 13 + CPU 兜底，解压即用） |
+| `AsterAI-v1.0.9-src.zip` | 1.3 MB | 框架源码与文档 |
+| `Aster-models-NEXT-Me-Q4-v0.1.0-windows-x64.zip` | 30 MB | 便携包（不含模型与引擎） |
+| `Aster-models-NEXT-Me-Q4-v0.1.0-full-windows-x64.zip` | 2.92 GB | 全量包（程序 + 引擎 + 模型，解压即用） |
+| `checksums.sha256` | 420 B | 上述文件的校验和 |
 
 下载：
 
-`ash
+```bash
 # 只下能跑的本体
 modelscope download --model AsterNEXT/AsterAI-NEXT-Me Aster-models-NEXT-Me-Q4-v0.1.0.gguf --local_dir .
 
-# 连权重底座一起
+# 连引擎、便携包一起
 modelscope download --model AsterNEXT/AsterAI-NEXT-Me --local_dir ./NEXT-Me
-`
+```

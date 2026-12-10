@@ -19,7 +19,7 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NAME = "AsterAI-NEXT-Me"
+NAME = "Aster-models-NEXT-Me-Q4-v0.1.0"
 DATA = [
     "companion_module.py",
     "crisis_gate.py",

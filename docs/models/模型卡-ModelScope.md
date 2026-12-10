@@ -7,7 +7,7 @@
 
 > ## ⚠️ 早期预览版，问题很多
 >
-> 当前是 **NEXT Me beta 0.3（2026-12-09）**，属于**早期版本**，**可能存在较多未知问题**。
+> 当前是 **NEXT Me beta 0.3（2026-12-10）**，属于**早期版本**，**可能存在较多未知问题**。
 > 已确认的短板：会编造记忆、长对话会跑题、危机场景**不保证**给出安全回应、中文以外的语言能力弱。
 > 它目前适合“本地跑着玩、做实验、看一个自举模型长成什么样”，**不适合**直接用于生产或任何安全关键场景。
 > 修复与新版本以“周”为单位迭代，不承诺时间表。
@@ -42,11 +42,17 @@
 
 ## 三、快速开始
 
-```bash
-# 1) 只下能跑的本体（2.16 GB）
-modelscope download --model AsterNEXT/AsterAI-NEXT-Me Aster-models-NEXT-Me-Q4-v0.1.0.gguf --local_dir .
+### 方式 A：便携包（推荐，不用装 Python）
 
-# 2) 起服务（本机有 NVIDIA 显卡时）
+1. 下载 `Aster-models-NEXT-Me-Q4-v0.1.0-windows-x64.zip`（约 30 MB）并解压；
+2. 下载 `engine/engine-windows-x64.zip`（约 581 MB）解压到程序的 `engine/` 目录；
+3. 下载 `Aster-models-NEXT-Me-Q4-v0.1.0.gguf` 放到 `models/` 目录；
+4. 双击 exe。首次启动自检 13 项；有 NVIDIA 显卡自动走 GPU，没有自动回落 CPU（约 7 tok/s）。
+
+### 方式 B：llama.cpp 直接跑
+
+```bash
+modelscope download --model AsterNEXT/AsterAI-NEXT-Me Aster-models-NEXT-Me-Q4-v0.1.0.gguf --local_dir .
 llama-server -m Aster-models-NEXT-Me-Q4-v0.1.0.gguf -c 4096 -ngl 99 --port 8080
 # 浏览器打开 http://127.0.0.1:8080
 ```
@@ -60,6 +66,12 @@ llama-server -m Aster-models-NEXT-Me-Q4-v0.1.0.gguf -c 4096 -ngl 99 --port 8080
 
 不挂这段 system，它会退化成通用助手口吻——因为身份主要来自 system，这是这代模型已知的局限（见第七节）。
 
+### 显卡 / CPU
+
+- **NVIDIA 推荐**：RTX 20 系及以上；显存 ≥ 6 GB 可跑 Q4 推理，8 GB 可做 LoRA；
+- **CPU 兜底**：Intel 12 代及以上可跑；AMD 未验证；
+- 引擎包自带 CUDA 13 运行库与 CPU 后端，解压即用，不需要另装 CUDA。
+
 ## 四、仓库文件
 
 | 文件 | 大小 | 是什么 |
@@ -67,14 +79,23 @@ llama-server -m Aster-models-NEXT-Me-Q4-v0.1.0.gguf -c 4096 -ngl 99 --port 8080
 | `Aster-models-NEXT-Me-Q4-v0.1.0.gguf` | 2.16 GB | **可跑本体**（beta 0.3） |
 | `base/aster-41l/` | 6.94 GB | **原生火种**：41 层 HF 权重（2 分片），一切训练的起点 |
 | `base/mix7030/` | 6.94 GB | **稳定升级底座**：comp1 70% + 火种 30%（4 分片），默认训练底座 |
-| `engine-cuda13.zip` | 0.53 GB | 配套 llama.cpp 引擎（含 CUDA 13 运行库） |
-| `AsterAI-v1.0.7-src.7z` | 1.0 MB | 框架源码与文档快照 |
-| `checksums.sha256` | 363 B | 上述文件校验和 |
+| `engine/engine-windows-x64.zip` | 581 MB | 配套 llama.cpp 引擎（CUDA 13 + CPU 兜底） |
+| `Aster-models-NEXT-Me-Q4-v0.1.0-windows-x64.zip` | 30 MB | 便携包（不含模型/引擎） |
+| `Aster-models-NEXT-Me-Q4-v0.1.0-full-windows-x64.zip` | 2.92 GB | 全量包（程序 + 引擎 + 模型） |
+| `AsterAI-v1.0.9-src.zip` | 1.3 MB | 框架源码与文档快照 |
+| `checksums.sha256` | 420 B | 上述文件校验和 |
 
 ```bash
 # 连底座一起下（约 16 GB）
 modelscope download --model AsterNEXT/AsterAI-NEXT-Me --local_dir ./NEXT-Me
 ```
+
+### 常见问题
+
+- **双击没反应**：看 `data/logs/` 日志，多为模型或引擎路径不对；
+- **GPU 库报缺失**：重解压引擎包，确保 `ggml-cuda.dll`、`cudart64_13.dll` 在 `engine/` 根；
+- **下载慢**：约 1 MB/s，模型 30 分钟、引擎 8 分钟、全量包 50 分钟；
+- **杀软误杀**：PyInstaller 打包的 exe 偶报误杀，加白名单，或从源码自行构建。
 
 ## 五、它从哪来（训练血统）
 
@@ -130,4 +151,4 @@ Aster 火种 SEED/aster-41l（原生 41 层，自家语料续训）
 
 ---
 
-*版本：NEXT Me beta 0.3 · 2026-12-09 · 早期预览，谨慎使用*
+*版本：NEXT Me beta 0.3 · 框架 v1.0.9 · 2026-12-10 · 早期预览，谨慎使用*
