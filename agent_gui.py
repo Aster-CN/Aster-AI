@@ -6237,15 +6237,19 @@ class AI_Agent:
     def _run_tool(self, tool_name, title, extra=(), confirm=None):
         if confirm and not messagebox.askyesno(title, confirm):
             return
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", tool_name)
+        base = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(base, "tools", tool_name)
         if not os.path.exists(path):
             messagebox.showwarning(title, f"缺少脚本：{path}")
             return
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--tool", tool_name, *extra]
+        else:
+            cmd = [sys.executable, "-B", path, *extra]
 
         def work():
             try:
-                out = subprocess.run([sys.executable, "-B", path, *extra], capture_output=True,
-                                     text=True, timeout=900)
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
                 msg = (out.stdout or "").strip()
                 err = (out.stderr or "").strip()
                 if err:
@@ -6737,6 +6741,43 @@ class AI_Agent:
             self.log("系统", "未知指令。")
 
 if __name__ == "__main__":
+    if getattr(sys, "frozen", False):
+        # windowed 打包版没有控制台：把 None 的 stdout/stderr 接到 devnull，
+        # 否则 print 会抛 NoneType 异常（--selfcheck / --tool 会静默失败）。
+        for _sname in ("stdout", "stderr"):
+            if getattr(sys, _sname) is None:
+                setattr(sys, _sname, open(os.devnull, "w", encoding="utf-8"))
+    if "--selfcheck" in sys.argv:
+        # 打包版自检：AsterAI.exe --selfcheck [--json] [--no-net]
+        import importlib.util as _ilu
+        _sp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "selfcheck.py")
+        _spec = _ilu.spec_from_file_location("aster_selfcheck", _sp)
+        _m = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_m)
+        _out = _m.run(os.environ.get("ASTER_HOME") or APP_DIR, net=("--no-net" not in sys.argv))
+        _lines = [f"[{'OK  ' if it['ok'] else ('FAIL' if it['fatal'] else 'warn')}] {it['name']}: {it['detail']}"
+                  for it in _out["items"]]
+        _text = "\n".join(_lines) + "\n结论：" + ("通过" if _out["ok"] else "有致命项，需处理")
+        try:
+            with open(os.path.join(APP_DIR, "selfcheck-report.txt"), "w", encoding="utf-8") as _f:
+                _f.write(_text)
+        except OSError:
+            pass
+        print(_text)
+        raise SystemExit(0 if _out["ok"] else 1)
+    if "--tool" in sys.argv:
+        # 打包版工具入口：AsterAI.exe --tool register_app.py --home ...
+        import importlib.util as _ilu2
+        _i = sys.argv.index("--tool")
+        _tname = sys.argv[_i + 1]
+        _rest = sys.argv[_i + 2:]
+        _tp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", _tname)
+        _spec2 = _ilu2.spec_from_file_location("aster_tool", _tp)
+        _m2 = _ilu2.module_from_spec(_spec2)
+        _spec2.loader.exec_module(_m2)
+        sys.path.insert(0, os.path.dirname(_tp))
+        sys.argv = [_tname, *_rest]
+        raise SystemExit(_m2.main())
     _enable_dpi()
     # 便携版：第一次点开就把骨架的三份数据补上，之后再检查大脑
     ensure_home_files()
