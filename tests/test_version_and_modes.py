@@ -77,16 +77,42 @@ class ToggleTest(unittest.TestCase):
 
     def test_agent_mode_toggles_strategy(self):
         a = self._agent({})
+        a.root = None
+        if core.AGENT_MODE_LOCKED:
+            # 总闸未解：Agent 按钮只弹窗说明，不落盘、不改路由
+            import tkinter.messagebox as _mb
+            shown = []
+            _old = _mb.showinfo
+            _mb.showinfo = lambda *args, **kwargs: shown.append(args[0] if args else "")
+            try:
+                a.toggle_agent_mode()
+            finally:
+                _mb.showinfo = _old
+            self.assertTrue(shown)
+            self.assertFalse(a.soul.get("agent_mode"))
+            self.assertNotEqual(a.soul.get("hybrid_strategy"), "agent")
+            return
         a.toggle_agent_mode()
         self.assertTrue(a.soul["agent_mode"])
-        if core.AGENT_MODE_LOCKED:
-            # 总闸未解时只记意向，不写 agent 策略（否则静默绕开正常混合路径）
-            self.assertNotEqual(a.soul.get("hybrid_strategy"), "agent")
-        else:
-            self.assertEqual(a.soul["hybrid_strategy"], "agent")
+        self.assertEqual(a.soul["hybrid_strategy"], "agent")
         a.toggle_agent_mode()
         self.assertFalse(a.soul["agent_mode"])
         self.assertNotEqual(a.soul.get("hybrid_strategy"), "agent")
+
+    def test_companion_button_lights(self):
+        class _Btn:
+            def __init__(self):
+                self.cfg = {}
+
+            def configure(self, **kw):
+                self.cfg.update(kw)
+
+        b = _Btn()
+        a = self._agent({"companion": {"enabled": True}})
+        a._mode_btns = {"陪伴": b}
+        core.AI_Agent._refresh_mode_btns(a)
+        self.assertEqual(b.cfg.get("bg"), "#ffe1ec")
+        self.assertEqual(b.cfg.get("fg"), "#b0124f")
 
 
 class LockedAgentStrategyTest(unittest.TestCase):

@@ -2855,6 +2855,8 @@ class AI_Agent:
             _geom = "1120x920"
         root.geometry(_geom)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
+        # 启动时按 soul 状态给「陪伴 / Agent」按钮上色（界面建完后再刷一次）
+        self.root.after(400, self._refresh_mode_btns)
         try:
             self.root.tk.call("tk", "scaling", max(1.0, self.root.winfo_fpixels("1i") / 96.0))
         except Exception:
@@ -2877,11 +2879,15 @@ class AI_Agent:
         tools = tk.Frame(header, bg=UI_CARD)
         tools.pack(fill=tk.X, padx=14, pady=(0, 10))
         # 调试/降级开关放在「副身份」行右侧：工具栏按钮多，窗口一窄就会被挤掉
+        self._mode_btns = {}
         for text, cmd in (("📖 指令", self.open_cmd_panel), ("⚙ 设置", self.open_set_panel),
                           ("🧩 MOD", self.open_mod_panel),
                           ("💗 陪伴", self.toggle_companion), ("🤖 Agent", self.toggle_agent_mode),
                           ("📋 启动", self.open_boot_panel), ("✚ 新对话", self.clear_chat)):
-            self._flat_button(tools, text, cmd).pack(side=tk.LEFT, padx=(0, 6))
+            _b = self._flat_button(tools, text, cmd)
+            _b.pack(side=tk.LEFT, padx=(0, 6))
+            if text.endswith("陪伴") or text.endswith("Agent"):
+                self._mode_btns[text[-2:] if text.endswith("陪伴") else "Agent"] = _b
 
         # ---- 副身份 ----
         sub = tk.Frame(root, bg=UI_BG)
@@ -4616,18 +4622,53 @@ class AI_Agent:
         self._companion_init()
         self.log("系统", ("💗 陪伴模式（实验）已开启" if on else "💗 陪伴模式（实验）已关闭")
                  + "（三态开关见 121Pro 文档）")
+        self._refresh_mode_btns()
 
     def toggle_agent_mode(self):
         """Agent 模式（实验）：121Pro 路由；总闸未解时只保留 aster 一个发声者。"""
         self._boot_finish()
+        if AGENT_MODE_LOCKED:
+            messagebox.showinfo(
+                "Agent 模式（实验）",
+                "Agent 模式还在研发中，总闸是锁着的。\n\n"
+                "现在打开它也不会改变回答路径——MOD Agent 还没解封，"
+                "仍然只保留 Aster 一个声音（普通混合路径）。\n\n"
+                "等 121Pro 的 Agent 生态落地、评测通过后，这个开关才会真正生效。",
+                parent=self.root)
+            return
         on = not bool(self.soul.get("agent_mode"))
         self.soul["agent_mode"] = on
-        if not AGENT_MODE_LOCKED:
-            self.soul["hybrid_strategy"] = "agent" if on else ""
+        self.soul["hybrid_strategy"] = "agent" if on else ""
         save_json(SOUL_JSON, self.soul)
-        note = ("（实验：MOD Agent 仍锁，开关只记意向，不改变当前发声路径）"
-                if AGENT_MODE_LOCKED else "")
-        self.log("系统", ("🤖 Agent 模式已开启" if on else "🤖 Agent 模式已关闭") + note)
+        self.log("系统", ("🤖 Agent 模式已开启" if on else "🤖 Agent 模式已关闭"))
+        self._refresh_mode_btns()
+
+    def _refresh_mode_btns(self):
+        """陪伴开启时按钮变色常亮；Agent 开时淡蓝，锁定态保持原色。"""
+        btns = getattr(self, "_mode_btns", None) or {}
+        comp_on = bool((self.soul.get("companion") or {}).get("enabled"))
+        b = btns.get("陪伴")
+        if b is not None:
+            try:
+                if comp_on:
+                    b.configure(bg="#ffe1ec", fg="#b0124f", activebackground="#ffd3e3",
+                                activeforeground="#b0124f")
+                else:
+                    b.configure(bg="#eef1f6", fg=UI_TEXT, activebackground="#e3e8f1",
+                                activeforeground=UI_TEXT)
+            except tk.TclError:
+                pass
+        a = btns.get("Agent")
+        if a is not None:
+            try:
+                if self.soul.get("agent_mode") and not AGENT_MODE_LOCKED:
+                    a.configure(bg="#e2edff", fg="#1b4fa0", activebackground="#d3e3ff",
+                                activeforeground="#1b4fa0")
+                else:
+                    a.configure(bg="#eef1f6", fg=UI_TEXT, activebackground="#e3e8f1",
+                                activeforeground=UI_TEXT)
+            except tk.TclError:
+                pass
 
     def clear_chat(self):
         self.chat.config(state="normal"); self.chat.delete(1.0, tk.END); self.chat.config(state="disabled")
