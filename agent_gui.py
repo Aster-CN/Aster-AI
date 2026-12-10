@@ -13,6 +13,11 @@ MODEL_PAGE = f"https://www.modelscope.cn/models/{MODEL_REPO}"
 _PROC_T0 = time.time()
 _IMPORT_S = _PROC_T0 - _MODULE_T0
 
+# Agent 模式总闸：研发未完成，默认锁死。
+# 锁住后：不装配任何 MOD Agent、不进入混合 Agent 路径（自动回落本地/混合），
+# 也不向模型注入 AGENT 计划提示；解开只需把这里改成 False。
+AGENT_MODE_LOCKED = True
+
 # 121Pro 内核：Agent 契约 / 路由 / Plan 解析。缺了它旧路径完全不受影响。
 try:
     import agent_eco as _agent_eco
@@ -3893,6 +3898,9 @@ class AI_Agent:
             {"id": "aster", "role": "companion", "name": "Aster",
              "can_speak": True, "tools": ["chat.reply"]})
         reg.add(root)
+        if AGENT_MODE_LOCKED:
+            file_log("Agent", "Agent 模式已锁（研发中），只保留 aster，不装配 MOD Agent")
+            return reg
         try:
             decls = self.mods.agent_decls()
         except Exception as e:
@@ -3939,6 +3947,9 @@ class AI_Agent:
 
     def _hybrid_agent(self, prompt, system=None):
         """121Pro 混合/Agent：云端只出计划 → 宿主调工具 → 本地起草 → 本地验收后说出。"""
+        if AGENT_MODE_LOCKED:
+            # 未开放：静默回落，不报错、不让用户看到半截 Agent 行为
+            return None, ""
         if _agent_eco is None or self.agents is None:
             return None, ""
         allowed = sorted({t for s in self.agents.enabled() for t in s.tools})

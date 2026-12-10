@@ -103,6 +103,11 @@ def run(home: str, net: bool = True) -> dict:
     backend, why = _backend(engine)
     add("运行后端", backend == "cuda", why, fatal=False)
 
+    agent_mode = str((soul if isinstance(soul, dict) else {}).get("agent_mode") or "locked").lower()
+    add("Agent 模式", agent_mode == "locked",
+        "锁定（研发中，不装配 MOD Agent）" if agent_mode == "locked" else f"开启（{agent_mode}）",
+        fatal=False)
+
     p = register_app.paths(argparse.Namespace(localappdata="", desktop_dir="", startmenu_dir=""))
     add("系统盘图标", os.path.exists(p["ico"]), p["ico"], fatal=False)
     add("桌面快捷方式", os.path.exists(p["desktop_lnk"]), p["desktop_lnk"], fatal=False)
