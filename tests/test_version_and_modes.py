@@ -79,10 +79,23 @@ class ToggleTest(unittest.TestCase):
         a = self._agent({})
         a.toggle_agent_mode()
         self.assertTrue(a.soul["agent_mode"])
-        self.assertEqual(a.soul["hybrid_strategy"], "agent")
+        if core.AGENT_MODE_LOCKED:
+            # 总闸未解时只记意向，不写 agent 策略（否则静默绕开正常混合路径）
+            self.assertNotEqual(a.soul.get("hybrid_strategy"), "agent")
+        else:
+            self.assertEqual(a.soul["hybrid_strategy"], "agent")
         a.toggle_agent_mode()
         self.assertFalse(a.soul["agent_mode"])
-        self.assertEqual(a.soul["hybrid_strategy"], "")
+        self.assertNotEqual(a.soul.get("hybrid_strategy"), "agent")
+
+
+class LockedAgentStrategyTest(unittest.TestCase):
+    def test_locked_agent_falls_back(self):
+        if not core.AGENT_MODE_LOCKED:
+            self.skipTest("agent 总闸已开")
+        from types import SimpleNamespace
+        a = SimpleNamespace(soul={"hybrid_strategy": "agent", "hybrid_coop": True})
+        self.assertEqual(core.AI_Agent._hybrid_strategy(a), "protocol")
 
 
 if __name__ == "__main__":

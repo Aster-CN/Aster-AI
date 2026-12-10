@@ -3836,6 +3836,10 @@ class AI_Agent:
         """混合模式走哪条路：protocol＝合作协议（本地草稿+自评，云端保稳成稿，默认）；
         coop＝云端主写、本地质检；draft＝本地起稿、云端精修；merge＝两版合稿。"""
         mode = str(self.soul.get("hybrid_strategy") or "").strip().lower()
+        if mode == "agent" and AGENT_MODE_LOCKED:
+            # 总闸未解时 "agent" 不能生效：Agent 分支必然回退，会静默绕开正常混合路径
+            file_log("Agent", "Agent 模式仍锁，本句按普通混合路径")
+            mode = ""
         if mode in ("coop", "draft", "merge", "protocol", "agent"):
             return mode
         return "protocol" if self.soul.get("hybrid_coop", True) else "draft"
@@ -4431,6 +4435,10 @@ class AI_Agent:
     def _companion_init(self):
         self._comp_state = None
         self._companion_state = "on" if self._companion_on() else "off"
+        try:
+            os.makedirs(os.path.join(CURRENT_DIR, "data"), exist_ok=True)
+        except OSError:
+            pass
         self._comp_state_path = os.path.join(CURRENT_DIR, "data", "companion_state.json")
         self._comp_diary_path = os.path.join(CURRENT_DIR, "data", "companion_diary.json")
         if not self._companion_on():
@@ -4605,9 +4613,11 @@ class AI_Agent:
         self._boot_finish()
         on = not bool(self.soul.get("agent_mode"))
         self.soul["agent_mode"] = on
-        self.soul["hybrid_strategy"] = "agent" if on else ""
+        if not AGENT_MODE_LOCKED:
+            self.soul["hybrid_strategy"] = "agent" if on else ""
         save_json(SOUL_JSON, self.soul)
-        note = "（实验：MOD Agent 仍锁，仅 aster 发声）" if AGENT_MODE_LOCKED else ""
+        note = ("（实验：MOD Agent 仍锁，开关只记意向，不改变当前发声路径）"
+                if AGENT_MODE_LOCKED else "")
         self.log("系统", ("🤖 Agent 模式已开启" if on else "🤖 Agent 模式已关闭") + note)
 
     def clear_chat(self):
