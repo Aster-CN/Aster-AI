@@ -1,5 +1,7 @@
 # Aster AI
 
+> **正式模型名：`Aster models NEXT Me Q4-v0.1.0`**（第一代正式自举开源模型；文件 `Aster-models-NEXT-Me-Q4-v0.1.0.gguf`）
+
 <p align="center"><img src="assets/AsterAI.png" alt="Aster AI 徽记：四芒星" width="180"></p>
 
 ## 项目目标
@@ -204,7 +206,7 @@ python tests/smoke_gui.py                 # 真开一次窗口，检查面板与
 
 `ash
 # 只下能跑的本体
-modelscope download --model AsterNEXT/AsterAI-NEXT-Me aster-3b-v6.q4_K_M.gguf --local_dir .
+modelscope download --model AsterNEXT/AsterAI-NEXT-Me Aster-models-NEXT-Me-Q4-v0.1.0.gguf --local_dir .
 
 # 连权重底座一起
 modelscope download --model AsterNEXT/AsterAI-NEXT-Me --local_dir ./NEXT-Me

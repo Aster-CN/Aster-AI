@@ -1,5 +1,7 @@
 # Aster AI · NEXT Me（AsterNEXT/AsterAI-NEXT-Me）
 
+> **正式模型名：`Aster models NEXT Me Q4-v0.1.0`**（第一代正式自举开源模型；文件 `Aster-models-NEXT-Me-Q4-v0.1.0.gguf`）
+
 **Aster 是一个“被养大”的陪伴型智能体：框架自研、权重自举、数据自产。**
 这个仓库放它的模型权重、可跑本体与配套引擎；框架源码在 Gitee / GitHub。
 
@@ -20,7 +22,7 @@
 |---|---|
 | 架构 | **Aster Me 架构**（自举原生），41 层 / hidden 2048 / 16 头 / 2 KV |
 | 参数量 | 3,473,422,848（3.47B） |
-| 可跑本体 | `aster-3b-v6.q4_K_M.gguf`（2.16 GB，Q4_K_M） |
+| 可跑本体 | `Aster-models-NEXT-Me-Q4-v0.1.0.gguf`（2.16 GB，Q4_K_M） |
 | 训练底座 | `base/aster-41l/`（火种，HF 6.94 GB）、`base/mix7030/`（稳定升级底座，HF 6.94 GB） |
 | 上下文 | 4k–8k 可用（8k 时显存约 3.1 GB） |
 | 推理引擎 | llama.cpp（本仓库附 `engine-cuda13.zip`，CUDA 13，解压即用） |
@@ -42,10 +44,10 @@
 
 ```bash
 # 1) 只下能跑的本体（2.16 GB）
-modelscope download --model AsterNEXT/AsterAI-NEXT-Me aster-3b-v6.q4_K_M.gguf --local_dir .
+modelscope download --model AsterNEXT/AsterAI-NEXT-Me Aster-models-NEXT-Me-Q4-v0.1.0.gguf --local_dir .
 
 # 2) 起服务（本机有 NVIDIA 显卡时）
-llama-server -m aster-3b-v6.q4_K_M.gguf -c 4096 -ngl 99 --port 8080
+llama-server -m Aster-models-NEXT-Me-Q4-v0.1.0.gguf -c 4096 -ngl 99 --port 8080
 # 浏览器打开 http://127.0.0.1:8080
 ```
 
@@ -62,7 +64,7 @@ llama-server -m aster-3b-v6.q4_K_M.gguf -c 4096 -ngl 99 --port 8080
 
 | 文件 | 大小 | 是什么 |
 |---|---|---|
-| `aster-3b-v6.q4_K_M.gguf` | 2.16 GB | **可跑本体**（beta 0.3） |
+| `Aster-models-NEXT-Me-Q4-v0.1.0.gguf` | 2.16 GB | **可跑本体**（beta 0.3） |
 | `base/aster-41l/` | 6.94 GB | **原生火种**：41 层 HF 权重（2 分片），一切训练的起点 |
 | `base/mix7030/` | 6.94 GB | **稳定升级底座**：comp1 70% + 火种 30%（4 分片），默认训练底座 |
 | `engine-cuda13.zip` | 0.53 GB | 配套 llama.cpp 引擎（含 CUDA 13 运行库） |

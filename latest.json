@@ -1,6 +1,6 @@
 {
   "version": "1.0.7",
-  "gguf": "aster-3b-v6.q4_K_M.gguf",
+  "gguf": "Aster-models-NEXT-Me-Q4-v0.1.0.gguf",
   "sha256": "2651bf217deaff85af6de8bf206e92ab170aa70de469f256f219388f52ccf0aa",
   "size": 2164641696,
   "page": "https://www.modelscope.cn/models/AsterNEXT/AsterAI-NEXT-Me",
@@ -9,5 +9,7 @@
     "file": "engine/engine-windows-x64.zip",
     "size": 581686794,
     "sha256": "64119012d501e1c3f55c86d09e455217bb8abe61e226dfe7c260fd686b5c2bab"
-  }
+  },
+  "model": "Aster models NEXT Me Q4-v0.1.0",
+  "model_version": "v0.1.0"
 }
