@@ -57,8 +57,18 @@ def paths(args):
     }
 
 
+def _pythonw(python: str) -> str:
+    """快捷方式优先用 pythonw（无黑窗）。"""
+    if python.lower().endswith("python.exe"):
+        cand = python[:-len("python.exe")] + "pythonw.exe"
+        if os.path.exists(cand):
+            return cand
+    return python
+
+
 def register(args) -> dict:
     p = paths(args)
+    python = _pythonw(args.python or sys.executable)
     home = os.path.abspath(args.home)
     entry = os.path.join(home, "agent_gui.py")
     result = {"ico": p["ico"], "desktop": p["desktop_lnk"], "startmenu": p["start_lnk"],
@@ -76,7 +86,7 @@ def register(args) -> dict:
     shutil.copy2(SRC_ICO, p["ico"])
 
     for lnk in (p["desktop_lnk"], p["start_lnk"]):
-        win_shortcut.create_shortcut(lnk, args.python or sys.executable, f'"{entry}"', home,
+        win_shortcut.create_shortcut(lnk, python, f'"{entry}"', home,
                                      p["ico"], "Aster AI (Xing AI)")
 
     if args.no_registry is False:

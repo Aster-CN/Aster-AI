@@ -45,7 +45,8 @@ def run(home: str, net: bool = True) -> dict:
 
     raw_model = str(soul.get("model_path") or "") if isinstance(soul, dict) else ""
     model = os.path.join(home, raw_model) if raw_model else ""
-    engine = os.path.join(home, str(soul.get("engine_dir") or "")) if isinstance(soul, dict) else ""
+    raw_engine = str(soul.get("engine_dir") or "") if isinstance(soul, dict) else ""
+    engine = os.path.join(home, raw_engine) if raw_engine else os.path.join(home, "engine")
     model_ok = bool(model) and os.path.exists(model) and model.lower().endswith(".gguf")
     add("模型文件", model_ok,
         (f"{model}（{os.path.getsize(model) / 1e9:.2f} GB）" if model_ok else (model or "未配置 model_path")))
@@ -71,6 +72,8 @@ def run(home: str, net: bool = True) -> dict:
     latest = None
     if net:
         try:
+            if home not in sys.path:
+                sys.path.insert(0, home)
             import model_fetch
             latest = model_fetch.fetch_manifest("AsterNEXT/AsterAI-NEXT-Me")
             add("在线清单", True, f"latest={latest.get('version')}", fatal=False)
