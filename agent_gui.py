@@ -2871,6 +2871,10 @@ class AI_Agent:
         tk.Label(top, text="Aster", font=FONT_TITLE, bg=UI_CARD, fg=UI_TEXT).pack(side=tk.LEFT)
         tk.Label(top, text=f"v{APP_VERSION}", font=("Microsoft YaHei UI", 8), bg="#eaf1ff",
                  fg=UI_ACCENT_DK, padx=6, pady=1).pack(side=tk.LEFT, padx=(8, 0), pady=(6, 0))
+        # 陪伴状态徽标：开启时常亮，显示天数与阶段，关闭时整条隐藏
+        self.comp_badge = tk.Label(top, text="", font=("Microsoft YaHei UI", 9, "bold"),
+                                   bg=UI_CARD, fg=UI_CARD, padx=8, pady=1)
+        self.comp_badge.pack(side=tk.LEFT, padx=(10, 0), pady=(4, 0))
         self._backend_box = tk.Frame(top, bg=UI_CARD)
         self._backend_box.pack(side=tk.RIGHT)
         self._rebuild_backend_radios(self._backend_box)
@@ -4620,8 +4624,15 @@ class AI_Agent:
         comp["enabled"] = on
         save_json(SOUL_JSON, self.soul)
         self._companion_init()
-        self.log("系统", ("💗 陪伴模式（实验）已开启" if on else "💗 陪伴模式（实验）已关闭")
-                 + "（三态开关见 121Pro 文档）")
+        info = ""
+        st = getattr(self, "_comp_state", None)
+        if on and st is not None:
+            try:
+                info = f" · 第{int(st.day)}天 · {st.stage()}"
+            except Exception:
+                info = ""
+        self.log("系统", ("💗 陪伴模式已开启" if on else "💗 陪伴模式已关闭") + info
+                 + ("（接下来每轮会带阶段语气、记相处；徽标常亮）" if on else ""))
         self._refresh_mode_btns()
 
     def toggle_agent_mode(self):
@@ -4669,6 +4680,30 @@ class AI_Agent:
                                 activeforeground=UI_TEXT)
             except tk.TclError:
                 pass
+        self._refresh_comp_badge()
+
+    def _refresh_comp_badge(self):
+        """陪伴徽标：开→「💗 陪伴中 · 第N天 · 阶段」常亮；关→隐藏。"""
+        badge = getattr(self, "comp_badge", None)
+        if badge is None:
+            return
+        comp_on = bool((self.soul.get("companion") or {}).get("enabled"))
+        try:
+            if not comp_on:
+                badge.configure(text="", bg=UI_CARD, fg=UI_CARD)
+                return
+            st = getattr(self, "_comp_state", None)
+            day = int(getattr(st, "day", 1) or 1)
+            stage = ""
+            if st is not None and hasattr(st, "stage"):
+                try:
+                    stage = str(st.stage())
+                except Exception:
+                    stage = ""
+            text = f"💗 陪伴中 · 第{day}天" + (f" · {stage}" if stage else "")
+            badge.configure(text=text, bg="#ffe1ec", fg="#b0124f")
+        except tk.TclError:
+            pass
 
     def clear_chat(self):
         self.chat.config(state="normal"); self.chat.delete(1.0, tk.END); self.chat.config(state="disabled")
