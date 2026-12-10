@@ -1312,6 +1312,43 @@ def _open_path(path):
     except Exception as e:
         file_log("打开文件", f"失败: {e}")
 
+def first_run_env_provision():
+    """首次运行：缺模型/引擎时问一句，同意就后台一键补齐（模型 + 引擎）。"""
+    soul = {}
+    try:
+        with open(SOUL_JSON, encoding="utf-8") as f:
+            soul = json.load(f)
+    except Exception:
+        pass
+    mp = str(soul.get("model_path") or "")
+    model_missing = not mp or not os.path.exists(os.path.join(HOME_DIR, mp))
+    engine_missing = not os.path.exists(os.path.join(HOME_DIR, "engine", "llama-server.exe"))
+    if not (model_missing or engine_missing):
+        return
+    what = "、".join(x for x, m in (("模型", model_missing), ("推理引擎", engine_missing)) if m)
+    try:
+        import tkinter.messagebox as mb
+        r = tk.Tk()
+        r.withdraw()
+        r.attributes("-topmost", True)
+        ans = mb.askyesno(
+            "AsterAI 首次运行",
+            f"缺少{what}。\n\n现在自动下载补齐吗？（约 2.7 GB，需要联网）\n"
+            "取消也没关系：之后可在「设置 → 下载模型 → 🧰 一键补齐」再补。")
+        r.destroy()
+    except Exception:
+        return
+    if not ans:
+        return
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--tool", "ensure_env.py", "--home", HOME_DIR, "--with-engine"]
+    else:
+        cmd = [sys.executable, "-B",
+               os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "ensure_env.py"),
+               "--home", HOME_DIR, "--with-engine"]
+    subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+
+
 def ensure_home_files():
     r"""便携版「第一次点开就能用」：缺哪份数据就补哪份，不覆盖已有的。
 
@@ -6785,6 +6822,8 @@ if __name__ == "__main__":
     _enable_dpi()
     # 便携版：第一次点开就把骨架的三份数据补上，之后再检查大脑
     ensure_home_files()
+    # 缺模型/引擎时问一句，一键补齐（可取消）
+    first_run_env_provision()
     # 死代码原则：缺脑也让本体启动（界面可用、可线下导入大脑、也可切云端）；
     # 只有设 ASTER_STRICT_121BM=1 时 require_brain 才抛 SystemExit(2)。
     _st = require_brain(strict=False)
