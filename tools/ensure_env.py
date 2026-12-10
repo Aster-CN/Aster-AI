@@ -67,9 +67,15 @@ def model_ok(home: Path, soul: dict) -> tuple[bool, str]:
 def engine_ok(home: Path) -> tuple[bool, str]:
     d = home / "engine"
     exe = d / ENGINE_ENTRY
-    if exe.exists():
-        return True, str(d)
-    return False, f"引擎缺失：{exe}"
+    if not exe.exists():
+        return False, f"引擎缺失：{exe}"
+    # GPU 依赖必须平铺在 exe 同目录；旧版把 ggml-cuda 放在 cuda_v13 子目录，
+    # llama.cpp 找不到后端会静默退到 CPU（8 tok/s），这里视为未就绪。
+    missing = [n for n in ("ggml-cuda.dll", "cudart64_13.dll", "cublas64_13.dll")
+               if not (d / n).exists()]
+    if missing:
+        return False, f"引擎缺 GPU 运行库：{', '.join(missing)}（会退回 CPU）"
+    return True, str(d)
 
 
 def ensure_model(home: Path, soul: dict, quiet: bool = False) -> str:
@@ -86,6 +92,16 @@ def ensure_model(home: Path, soul: dict, quiet: bool = False) -> str:
     return f"模型下载完成：{out.name}（{out.stat().st_size / 1e9:.2f} GB）"
 
 
+def _engine_sha() -> str:
+    """从 latest.json 读引擎包 sha256；读不到就空串（跳过校验）。"""
+    try:
+        man = model_fetch.fetch_manifest(REPO)
+        eng = man.get("engine") or {}
+        return str(eng.get("sha256") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def ensure_engine(home: Path, quiet: bool = False) -> str:
     ok, detail = engine_ok(home)
     engine_dir = home / "engine"
@@ -94,7 +110,8 @@ def ensure_engine(home: Path, quiet: bool = False) -> str:
     engine_dir.mkdir(parents=True, exist_ok=True)
     tmp = home / ".cache"
     tmp.mkdir(parents=True, exist_ok=True)
-    zpath = model_fetch.download(REPO, ENGINE_ZIP, tmp, progress=None if quiet else _print_progress)
+    zpath = model_fetch.download(REPO, ENGINE_ZIP, tmp, expected_sha256=_engine_sha(),
+                                 progress=None if quiet else _print_progress)
     with zipfile.ZipFile(zpath) as z:
         names = z.namelist()
         root = ""

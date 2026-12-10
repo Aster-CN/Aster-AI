@@ -4,5 +4,10 @@
   "sha256": "2651bf217deaff85af6de8bf206e92ab170aa70de469f256f219388f52ccf0aa",
   "size": 2164641696,
   "page": "https://www.modelscope.cn/models/AsterNEXT/AsterAI-NEXT-Me",
-  "updated": "2026-12-10"
+  "updated": "2026-12-10",
+  "engine": {
+    "file": "engine/engine-windows-x64.zip",
+    "size": 581686794,
+    "sha256": "64119012d501e1c3f55c86d09e455217bb8abe61e226dfe7c260fd686b5c2bab"
+  }
 }

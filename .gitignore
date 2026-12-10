@@ -35,3 +35,10 @@ _dl/
 _diag/
 dist/*.7z
 dist/*.zip
+
+# PyInstaller 与本地验证产物
+*.spec
+build_debug/
+dist_debug/
+selfcheck-report.txt
+tool_out*.txt

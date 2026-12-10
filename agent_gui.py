@@ -6287,7 +6287,10 @@ class AI_Agent:
 
         def work():
             try:
-                out = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+                env = dict(os.environ)
+                env["PYTHONIOENCODING"] = "utf-8"
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=900,
+                                     encoding="utf-8", errors="replace", env=env)
                 msg = (out.stdout or "").strip()
                 err = (out.stderr or "").strip()
                 if err:
@@ -6302,13 +6305,13 @@ class AI_Agent:
         self._run_tool("ensure_env.py", "一键补齐环境", ("--home", HOME_DIR, "--with-engine"))
 
     def run_selfcheck(self):
-        self._run_tool("selfcheck.py", "自检")
+        self._run_tool("selfcheck.py", "自检", ("--home", HOME_DIR))
 
     def register_icon(self):
         self._run_tool("register_app.py", "注册图标", ("--home", HOME_DIR))
 
     def uninstall_shell(self):
-        self._run_tool("uninstall_app.py", "卸载 AsterAI", ("--yes",),
+        self._run_tool("uninstall_app.py", "卸载 AsterAI", ("--home", HOME_DIR, "--yes"),
                        confirm="将删除桌面/开始菜单快捷方式、系统盘图标和卸载项；不删除 home 数据。继续？")
 
     def check_update(self):
@@ -6788,6 +6791,12 @@ if __name__ == "__main__":
         for _sname in ("stdout", "stderr"):
             if getattr(sys, _sname) is None:
                 setattr(sys, _sname, open(os.devnull, "w", encoding="utf-8"))
+            else:
+                # 控制台/重定向都统一 UTF-8，GUI 里按 utf-8 解码子进程输出才不会乱码
+                try:
+                    getattr(sys, _sname).reconfigure(encoding="utf-8", errors="replace")
+                except (AttributeError, ValueError, OSError):
+                    pass
     if "--selfcheck" in sys.argv:
         # 打包版自检：AsterAI.exe --selfcheck [--json] [--no-net]
         import importlib.util as _ilu
