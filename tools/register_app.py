@@ -120,7 +120,7 @@ def unregister(args) -> dict:
         os.rmdir(p["start_dir"])
     except OSError:
         pass
-    if not args.dry_run:
+    if not args.dry_run and not getattr(args, "no_registry", False):
         import winreg
         try:
             winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)

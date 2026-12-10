@@ -6141,6 +6141,7 @@ class AI_Agent:
             row2 = tk.Frame(p, bg=UI_BG)
             row2.pack(fill=tk.X, padx=18, pady=(6, 0))
             self._flat_button(row2, "🔄 检查更新", self.check_update, padx=10, pady=5).pack(side=tk.LEFT, padx=(0, 6))
+            self._flat_button(row2, "🧰 一键补齐", self.ensure_all_env, padx=10, pady=5).pack(side=tk.LEFT, padx=(0, 6))
             self._flat_button(row2, "🩺 自检", self.run_selfcheck, padx=10, pady=5).pack(side=tk.LEFT, padx=(0, 6))
             self._flat_button(row2, "🧩 注册图标", self.register_icon, padx=10, pady=5).pack(side=tk.LEFT, padx=(0, 6))
             self._flat_button(row2, "🧹 卸载", self.uninstall_shell, padx=10, pady=5).pack(side=tk.LEFT)
@@ -6259,6 +6260,9 @@ class AI_Agent:
             self.root.after(0, lambda m=msg: messagebox.showinfo(title, m[:3500] or "（无输出）"))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def ensure_all_env(self):
+        self._run_tool("ensure_env.py", "一键补齐环境", ("--home", HOME_DIR, "--with-engine"))
 
     def run_selfcheck(self):
         self._run_tool("selfcheck.py", "自检")
