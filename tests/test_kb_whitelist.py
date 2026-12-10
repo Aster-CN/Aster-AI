@@ -61,6 +61,21 @@ class WhitelistTest(unittest.TestCase):
         self.assertEqual(tier_of("https://github.com/someone/else"), "B")
         self.assertFalse(can_direct("https://github.com/someone/else"))
 
+    def test_open_source_docs_are_direct(self) -> None:
+        for url in ("https://nodejs.org/api/fs.html",
+                    "https://docs.rs/tokio/latest/tokio/",
+                    "https://kubernetes.io/docs/home/",
+                    "https://go.dev/doc/",
+                    "https://www.postgresql.org/docs/",
+                    "https://git-scm.com/docs"):
+            self.assertEqual(tier_of(url), "A", url)
+
+    def test_community_and_gov_are_sandbox(self) -> None:
+        self.assertEqual(tier_of("https://stackoverflow.com/questions/1"), "B")
+        self.assertEqual(tier_of("https://www.gov.cn/zhengce/"), "B")
+        self.assertEqual(tier_of("https://www.tsinghua.edu.cn/x"), "B")
+        self.assertFalse(can_direct("https://stackoverflow.com/questions/1"))
+
 
 if __name__ == "__main__":
     unittest.main()

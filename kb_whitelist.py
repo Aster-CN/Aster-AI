@@ -19,17 +19,31 @@ TIER_A = (
     "wikipedia.org",
     "wikimedia.org",
     "docs.python.org",
+    "python.org",
     "developer.mozilla.org",
     "learn.microsoft.com",
     "docs.microsoft.com",
     "modelscope.cn",
     "huggingface.co",
+    # 开源项目官方文档（安全、开放、可回查）
+    "nodejs.org",
+    "docs.rs",
+    "rust-lang.org",
+    "kubernetes.io",
+    "docs.docker.com",
+    "go.dev",
+    "postgresql.org",
+    "git-scm.com",
+    "llvm.org",
 )
 TIER_B = (
     "github.com",
     "readthedocs.io",
     "pypi.org",
     "npmjs.com",
+    "stackoverflow.com",
+    "gov.cn",
+    "edu.cn",
 )
 
 # 自家仓库：域名本身可能是 B 级，但这些路径直通（我们自己的发布内容）
