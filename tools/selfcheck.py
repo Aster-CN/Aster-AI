@@ -29,6 +29,42 @@ def _load_json(path):
         return None
 
 
+def _cpu_report():
+    """CPU 型号 / 线程数 / AVX2。AVX2 用 IsProcessorFeaturePresent(40) 判断。"""
+    name = ""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+            name = str(winreg.QueryValueEx(k, "ProcessorNameString")[0]).strip()
+    except Exception:  # noqa: BLE001
+        pass
+    avx2 = None
+    try:
+        import ctypes
+        avx2 = bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))
+    except Exception:  # noqa: BLE001
+        pass
+    return name, os.cpu_count() or 0, avx2
+
+
+def _backend(engine):
+    """返回 (backend, 说明)；backend 为 cuda 或 cpu。"""
+    need = ("ggml-cuda.dll", "cudart64_13.dll", "cublas64_13.dll")
+    if not engine or not all(os.path.exists(os.path.join(engine, n)) for n in need):
+        return "cpu", "引擎未带 GPU 运行库 → 自动用 CPU（功能可用，速度慢）"
+    try:
+        import subprocess
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=8).stdout
+        mb = max([int(x.strip()) for x in out.splitlines() if x.strip().isdigit()] or [0])
+    except Exception:  # noqa: BLE001
+        mb = 0
+    if mb > 0:
+        return "cuda", f"CUDA（显存 {mb} MB）"
+    return "cpu", "未检测到 NVIDIA 显卡 → 自动用 CPU（功能可用，速度慢）"
+
+
 def run(home: str, net: bool = True) -> dict:
     items = []
 
@@ -56,6 +92,16 @@ def run(home: str, net: bool = True) -> dict:
 
     server = os.path.join(engine, "llama-server.exe") if engine else ""
     add("推理引擎", bool(server) and os.path.exists(server), server or engine or "未配置 engine_dir")
+
+    cpu_name, cpu_threads, avx2 = _cpu_report()
+    cpu_ok = avx2 is not False
+    detail = f"{cpu_name or '未知型号'} · {cpu_threads} 线程 · AVX2={'有' if avx2 else ('无' if avx2 is False else '未知')}"
+    if not cpu_ok:
+        detail += "；低于最低要求（建议 Intel 12 代及以上 / 支持 AVX2 的 AMD）"
+    add("CPU 能力", cpu_ok, detail, fatal=False)
+
+    backend, why = _backend(engine)
+    add("运行后端", backend == "cuda", why, fatal=False)
 
     p = register_app.paths(argparse.Namespace(localappdata="", desktop_dir="", startmenu_dir=""))
     add("系统盘图标", os.path.exists(p["ico"]), p["ico"], fatal=False)

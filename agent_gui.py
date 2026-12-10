@@ -572,21 +572,37 @@ def _total_ram_gb():
         return 0
 
 
-def detect_profile(env=None, vram=None, ram=None):
-    r"""选档位：环境变量优先，其次按显存/内存判断。返回 (profile, 理由)。"""
+def _engine_cuda_ok(engine_dir=None):
+    r"""引擎是否带齐 CUDA 运行库；缺任一 → 即使有 N 卡也只能 CPU。
+
+    llama.cpp 只从 exe 同目录加载后端；旧布局把 ggml-cuda.dll 放子目录，
+    会静默退回 CPU（约 8 tok/s），所以档位不能只看 nvidia-smi。
+    """
+    d = engine_dir or ENGINE_DIR
+    need = ("ggml-cuda.dll", "cudart64_13.dll", "cublas64_13.dll")
+    return all(os.path.exists(os.path.join(d, n)) for n in need)
+
+
+def detect_profile(env=None, vram=None, ram=None, cuda_ok=None):
+    r"""选档位：环境变量优先，其次按显存/内存/引擎后端判断。返回 (profile, 理由)。"""
     env = os.environ if env is None else env
     forced = (env.get("ASTER_PROFILE") or "").strip().lower()
     if forced in PROFILE_PRESETS:
         return forced, "环境变量 ASTER_PROFILE"
     vram = _gpu_vram_mb() if vram is None else vram
     ram = _total_ram_gb() if ram is None else ram
+    if cuda_ok is None:
+        # 显式传了 vram（测试/调用方指定）就信任它；只有自动探测时才追加引擎检查
+        cuda_ok = True if vram is not None else _engine_cuda_ok()
+    if not cuda_ok:
+        vram = 0
     if vram >= 5000:
         return "full", f"独显 {vram} MB"
     if vram > 0:
         return "small", f"小显存独显 {vram} MB"
     if ram and ram <= 8:
-        return "low", f"无独显，内存 {ram} GB"
-    return "igpu", f"无独显，内存 {ram or '未知'} GB"
+        return "low", f"无独显/CPU，内存 {ram} GB"
+    return "igpu", f"无独显/CPU，内存 {ram or '未知'} GB"
 
 
 def apply_profile(profile=None, env=None):

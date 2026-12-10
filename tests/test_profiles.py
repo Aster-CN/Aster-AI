@@ -44,6 +44,42 @@ class DetectProfileTest(unittest.TestCase):
     def test_no_gpu_enough_ram_is_igpu(self):
         self.assertEqual(core.detect_profile(env={}, vram=0, ram=16)[0], "igpu")
 
+    def test_engine_without_cuda_forces_cpu(self):
+        # 有 N 卡但引擎缺 GPU 运行库：必须降 CPU，否则 ngl=99 会静默退回 CPU 且线程没调
+        p, _ = core.detect_profile(env={}, vram=24000, ram=32, cuda_ok=False)
+        self.assertEqual(p, "igpu")
+
+    def test_engine_with_cuda_keeps_gpu(self):
+        p, _ = core.detect_profile(env={}, vram=8000, ram=32, cuda_ok=True)
+        self.assertEqual(p, "full")
+
+
+class EngineCudaCheckTest(unittest.TestCase):
+    def _dir(self):
+        # 不用 tempfile.mkdtemp：Windows 下会建出「仅所有者」目录，沙箱里删不掉
+        import uuid
+        d = os.path.join(os.path.dirname(__file__), "..", ".testtmp", "cuda_" + uuid.uuid4().hex[:8])
+        os.makedirs(d, exist_ok=True)
+        return os.path.abspath(d)
+
+    def test_missing_dlls_is_false(self):
+        d = self._dir()
+        try:
+            self.assertFalse(core._engine_cuda_ok(d))
+        finally:
+            os.rmdir(d)
+
+    def test_all_dlls_present_is_true(self):
+        d = self._dir()
+        try:
+            for n in ("ggml-cuda.dll", "cudart64_13.dll", "cublas64_13.dll"):
+                open(os.path.join(d, n), "wb").close()
+            self.assertTrue(core._engine_cuda_ok(d))
+        finally:
+            for n in ("ggml-cuda.dll", "cudart64_13.dll", "cublas64_13.dll"):
+                os.remove(os.path.join(d, n))
+            os.rmdir(d)
+
 
 class ApplyProfileTest(unittest.TestCase):
     def test_igpu_runs_on_cpu(self):
