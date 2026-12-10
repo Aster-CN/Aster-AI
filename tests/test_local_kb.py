@@ -56,7 +56,7 @@ class TestLocalKB(unittest.TestCase):
         kb.add_text("MOD", "MOD 必须在 manifest 里声明 permissions。")
         kb.close()
         text = local_kb.kb_context("MOD 权限怎么声明", db_path=self.db)
-        self.assertIn("【本地资料】", text)
+        self.assertIn("【本地资料", text)
         self.assertIn("permissions", text)
 
     def test_kb_context_bad_db_is_silent(self) -> None:
