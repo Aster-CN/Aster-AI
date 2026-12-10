@@ -62,7 +62,7 @@ def _parse(text: str) -> dict:
                 out["repo"] = parts[idx] + "/" + parts[idx + 1]
         elif tok.count("/") == 1 and not tok.lower().endswith(".gguf") and not tok.startswith("D:"):
             out["repo"] = tok
-        elif tok.lower().endswith(".gguf"):
+        elif tok.lower().endswith(".gguf") or ("." in tok and "/" not in tok and not tok.startswith("D:")):
             out["file"] = tok
         elif tok.startswith("D:\\") or tok.startswith("D:/"):
             out["dest"] = tok
@@ -139,11 +139,15 @@ def _install(name: str) -> str:
         agent_gui.apply_brain_paths()
         agent_gui.stop_embedded()
         agent_gui.start_embedded(timeout=180)
-        note = "；引擎已重启"
         try:
-            note += "：" + str(agent_gui.brain_status())
+            st = agent_gui.brain_status()
         except Exception:  # noqa: BLE001
-            pass
+            st = {}
+        if isinstance(st, dict) and st.get("ok"):
+            note = "；引擎已重启，自检通过"
+        else:
+            problems = (st or {}).get("problems") if isinstance(st, dict) else None
+            note = "；soul 已写入，但引擎未就绪" + (f"（{'; '.join(problems)}）" if problems else "")
     except Exception as exc:  # noqa: BLE001
         note = f"；soul 已写入，但引擎未重启（{exc}），重启 Aster 生效"
     return f"已切换到 {target.name}{note}。备份：{backup.name}"
