@@ -6138,6 +6138,12 @@ class AI_Agent:
             self._flat_button(row, "📥 导入本地文件", self.import_local_model, padx=14, pady=7).pack(side=tk.LEFT)
             tk.Label(p, text="下载到 home\\models；装完自动备份 soul 并重启引擎。",
                      font=("Microsoft YaHei UI", 8), bg=UI_BG, fg=UI_MUTED).pack(anchor="w", padx=18, pady=(8, 0))
+            row2 = tk.Frame(p, bg=UI_BG)
+            row2.pack(fill=tk.X, padx=18, pady=(6, 0))
+            self._flat_button(row2, "🔄 检查更新", self.check_update, padx=10, pady=5).pack(side=tk.LEFT, padx=(0, 6))
+            self._flat_button(row2, "🩺 自检", self.run_selfcheck, padx=10, pady=5).pack(side=tk.LEFT, padx=(0, 6))
+            self._flat_button(row2, "🧩 注册图标", self.register_icon, padx=10, pady=5).pack(side=tk.LEFT, padx=(0, 6))
+            self._flat_button(row2, "🧹 卸载", self.uninstall_shell, padx=10, pady=5).pack(side=tk.LEFT)
             self._mdl_ver_lbl = ver
             self._mdl_prog_lbl = prog
             threading.Thread(target=self._mdl_load_manifest, daemon=True).start()
@@ -6216,6 +6222,71 @@ class AI_Agent:
             return ("；soul 已更新，引擎已重启" if ok else "；soul 已更新，但引擎没起来（重启 Aster 再试）") + f"；备份 {os.path.basename(backup)}"
         except Exception as exc:  # noqa: BLE001
             return f"；soul 写入失败：{exc}"
+
+    # ---- 维护：自检 / 注册图标 / 卸载 / 检查更新 ----
+    def _installed_version(self):
+        for name in ("VERSION", "version.txt"):
+            path = os.path.join(HOME_DIR, name)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return f.read().strip() or "?"
+            except OSError:
+                continue
+        return "?"
+
+    def _run_tool(self, tool_name, title, extra=(), confirm=None):
+        if confirm and not messagebox.askyesno(title, confirm):
+            return
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", tool_name)
+        if not os.path.exists(path):
+            messagebox.showwarning(title, f"缺少脚本：{path}")
+            return
+
+        def work():
+            try:
+                out = subprocess.run([sys.executable, "-B", path, *extra], capture_output=True,
+                                     text=True, timeout=900)
+                msg = (out.stdout or "").strip()
+                err = (out.stderr or "").strip()
+                if err:
+                    msg = (msg + "\n" + err).strip()
+            except Exception as exc:  # noqa: BLE001
+                msg = f"运行失败：{exc}"
+            self.root.after(0, lambda m=msg: messagebox.showinfo(title, m[:3500] or "（无输出）"))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def run_selfcheck(self):
+        self._run_tool("selfcheck.py", "自检")
+
+    def register_icon(self):
+        self._run_tool("register_app.py", "注册图标", ("--home", HOME_DIR))
+
+    def uninstall_shell(self):
+        self._run_tool("uninstall_app.py", "卸载 AsterAI", ("--yes",),
+                       confirm="将删除桌面/开始菜单快捷方式、系统盘图标和卸载项；不删除 home 数据。继续？")
+
+    def check_update(self):
+        def work():
+            try:
+                import model_fetch
+                m = model_fetch.fetch_manifest(MODEL_REPO)
+            except Exception as exc:  # noqa: BLE001
+                self.root.after(0, lambda e=exc: messagebox.showwarning("检查更新", f"获取清单失败：{e}"))
+                return
+            cur, newest = self._installed_version(), str(m.get("version") or "?")
+            if newest == cur:
+                self.root.after(0, lambda: messagebox.showinfo("检查更新", f"已是最新：{cur}"))
+                return
+            self._mdl_manifest = m
+
+            def offer():
+                if messagebox.askyesno("发现新版本", f"当前 {cur} → 新版本 {newest}\n现在下载并安装？"):
+                    self._mdl_start(None, True, self._mdl_prog_lbl)
+
+            self.root.after(0, offer)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def toggle_mod(self, mid, parent=None):
         """启用/停用某个 MOD（面板按钮和自检脚本共用）。返回 (ok, 提示)。"""
