@@ -32,6 +32,15 @@ TIER_B = (
     "npmjs.com",
 )
 
+# 自家仓库：域名本身可能是 B 级，但这些路径直通（我们自己的发布内容）
+TIER_A_PATHS = (
+    ("github.com", "/asternext/"),
+    ("github.com", "/aster-ded/"),
+    ("gitee.com", "/asternext/"),
+    ("gitee.com", "/aster-ded/"),
+    ("modelscope.cn", "/asternext/"),
+)
+
 
 def host_of(url: str) -> str:
     """取 host，去掉 www. 与端口，小写。"""
@@ -47,11 +56,22 @@ def _match(host: str, domains: tuple[str, ...]) -> bool:
     return any(host == d or host.endswith("." + d) for d in domains)
 
 
+def _path_of(url: str) -> str:
+    try:
+        return (urlparse((url or "").strip()).path or "/").lower()
+    except ValueError:
+        return "/"
+
+
 def tier_of(url: str) -> str:
     """返回 'A' / 'B' / 'C'。"""
     host = host_of(url)
     if not host:
         return "C"
+    path = _path_of(url)
+    for rule_host, prefix in TIER_A_PATHS:
+        if (host == rule_host or host.endswith("." + rule_host)) and path.startswith(prefix):
+            return "A"
     if _match(host, TIER_A):
         return "A"
     if _match(host, TIER_B):

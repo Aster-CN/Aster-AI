@@ -49,6 +49,18 @@ class WhitelistTest(unittest.TestCase):
         self.assertTrue(can_direct("https://huggingface.co/x"))
         self.assertFalse(can_direct("https://readthedocs.io/x"))
 
+    def test_own_repos_are_direct(self) -> None:
+        for url in ("https://github.com/AsterNEXT/AsterAI-NEXT-Me",
+                    "https://github.com/asternext/x",
+                    "https://gitee.com/AsterNEXT/AsterAI",
+                    "https://www.modelscope.cn/AsterNEXT/AsterAI-NEXT-Me"):
+            self.assertEqual(tier_of(url), "A", url)
+            self.assertTrue(can_direct(url), url)
+
+    def test_other_github_users_stay_b(self) -> None:
+        self.assertEqual(tier_of("https://github.com/someone/else"), "B")
+        self.assertFalse(can_direct("https://github.com/someone/else"))
+
 
 if __name__ == "__main__":
     unittest.main()
