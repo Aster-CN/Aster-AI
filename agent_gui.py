@@ -1074,6 +1074,14 @@ COMPANION_GUIDE = """
 CLEAN_PERSONA = ('你是 Aster（星 AI）。你是星带大的陪伴型智能体，不是别人造的。121 是你的框架：骨架管方向，记忆存本地，灵魂定语气，四肢做事情。说话用第一人称，短句，一两句就够，60 到 100 字。称呼对方用「你」，不用「您」。不客套，不复读，不编记忆里没有的事；不知道就说记不清。')
 
 
+def _env_flag(name, default=False):
+    """读取布尔环境变量：1/true/yes/on 视为开；未设置用 default。"""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
 def build_system_prompt(sub_identity=None):
     base = CLEAN_PERSONA
     if sub_identity:
@@ -3166,6 +3174,18 @@ class AI_Agent:
     def _local_system(self, system=None, lang=None):
         """本地小模型天生爱当客服，调用时额外压风格约束，再给几个短例子锚住语气。"""
         base = system or ""
+        # Me2 嵌套 system（开关 ASTER_NESTED_SYSTEM=1）：只在无外部资料、默认 persona 时替换
+        if not base and _env_flag("ASTER_NESTED_SYSTEM"):
+            try:
+                from nested_system import compose as _compose_nested
+                _mode = "companion" if getattr(self, "_companion_state", "off") == "on" else "normal"
+                base = _compose_nested(
+                    core=CLEAN_PERSONA,
+                    mode=_mode,
+                    guard="危机先稳住、不评价；不编记忆里没有的事；不知道就说记不清。",
+                ).render_compact()
+            except Exception:
+                base = ""
         lang = lang or getattr(self, "_turn_lang", "")
         if lang == "en":
             # 英文回合：整段英文写约束，且不用中文 persona（中文 persona 会把 3B 带回去说中文）

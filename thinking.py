@@ -103,6 +103,38 @@ def think(question: str, history: list[dict] | None = None) -> ThinkResult:
                        steps=[], confidence=0.45, reason="普通对话")
 
 
+def shadow_log(question: str, result: ThinkResult, route_taken: str | None = None,
+               path: str | None = None) -> bool:
+    """影子模式：把判断写进 jsonl，供后续统计误判/漏判。只记录，不改变行为。
+
+    路径优先参数，其次环境变量 ASTER_THINK_SHADOW，默认 _train/think/shadow.jsonl。
+    任何异常都吞掉（思考系统绝不能阻塞对话），返回是否写入成功。
+    """
+    import json
+    import os
+    from datetime import datetime
+    from pathlib import Path
+
+    try:
+        target = Path(path or os.environ.get("ASTER_THINK_SHADOW")
+                      or Path(__file__).resolve().parent / "_train" / "think" / "shadow.jsonl")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "t": datetime.now().isoformat(timespec="seconds"),
+            "q": (question or "")[:200],
+            "intent": result.intent,
+            "route": result.route,
+            "route_taken": route_taken or result.route,
+            "confidence": round(result.confidence, 2),
+            "reason": result.reason,
+        }
+        with target.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return True
+    except Exception:
+        return False
+
+
 def plan_text(result: ThinkResult) -> str:
     """把计划压成一行，供内部日志或 system 注入（ADR 默认不展示）。"""
     if not result.need_plan or not result.steps:

@@ -68,6 +68,25 @@ class TestThink(unittest.TestCase):
         for q in ("", "。", "a" * 5000, "121 是什么", "帮我"):
             thinking.think(q)
 
+    def test_shadow_log_writes_and_never_raises(self) -> None:
+        import json
+
+        base = pathlib.Path(__file__).resolve().parent.parent / "_train" / "think"
+        base.mkdir(parents=True, exist_ok=True)
+        p = base / "_shadow_unit.jsonl"
+        p.unlink(missing_ok=True)
+        try:
+            r = thinking.think("你是谁")
+            self.assertTrue(thinking.shadow_log("你是谁", r, route_taken="local", path=str(p)))
+            rec = json.loads(p.read_text(encoding="utf-8").splitlines()[0])
+            self.assertEqual(rec["intent"], "identity")
+            self.assertEqual(rec["route_taken"], "local")
+        finally:
+            p.unlink(missing_ok=True)
+        self.assertFalse(thinking.shadow_log("x", thinking.think("x"), path="Z:/none/none.jsonl"))
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
