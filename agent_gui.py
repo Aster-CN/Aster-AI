@@ -3040,6 +3040,8 @@ class AI_Agent:
             return
         try:
             kind = self._sender_kind(sender)
+            if kind == "ai" and (self.soul.get("companion") or {}).get("enabled"):
+                sender = "Aster"
             at_bottom = chat.yview()[1] >= 0.985
             chat.configure(state="normal")
             chat.insert(tk.END, "\n", ("gap",))
@@ -4625,6 +4627,17 @@ class AI_Agent:
         comp["enabled"] = on
         save_json(SOUL_JSON, self.soul)
         self._companion_init()
+        if on and not comp.get("notice_seen"):
+            comp["notice_seen"] = True
+            save_json(SOUL_JSON, self.soul)
+            if getattr(self, "root", None) is not None and not os.environ.get("ASTER_NO_DIALOG"):
+                messagebox.showinfo(
+                    "陪伴模式（实验）",
+                    "陪伴模式下，Aster 是一个女孩。\n\n"
+                    "我们推荐优先使用云端 API 或混合模式；本地模式当前的陪伴能力不强，"
+                    "更建议只在无网时使用。\n\n"
+                    "内容均为 AI 生成，请勿过度带入现实（尤其是本地模式）。",
+                    parent=getattr(self, "root", None))
         info = ""
         st = getattr(self, "_comp_state", None)
         if on and st is not None:
@@ -4634,6 +4647,8 @@ class AI_Agent:
                 info = ""
         self.log("系统", ("💗 陪伴模式已开启" if on else "💗 陪伴模式已关闭") + info
                  + ("（接下来每轮会带阶段语气、记相处；徽标常亮）" if on else ""))
+        if on:
+            self.log("AI", "我在。今天想说什么都行。")
         self._refresh_mode_btns()
 
     def toggle_agent_mode(self):
@@ -4784,7 +4799,18 @@ class AI_Agent:
             self._last_ai = msg
         if self._boot_swallow(sender, msg):
             return
+        if self._companion_quiet(sender, msg):
+            return
         self._ui_call(lambda: self._append_to_chat(sender, msg))
+
+    _COMPANION_QUIET = ("启动成功", "请求后端", "内嵌大脑就绪", "MOD 4 个",
+                        "已加载", "Agent 模式已锁", "预热还在后台跑")
+
+    def _companion_quiet(self, sender, msg):
+        """陪伴模式下把技术日志收进日志文件，别在对话区里露机器味。"""
+        if not (self.soul.get("companion") or {}).get("enabled"):
+            return False
+        return str(sender).startswith("系统") and any(k in str(msg) for k in self._COMPANION_QUIET)
 
     def mod_log(self, sender, msg):
         """MOD 线程写日志：文件直写，界面排队交给主线程。"""
