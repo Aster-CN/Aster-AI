@@ -3675,8 +3675,22 @@ class AI_Agent:
         本地 3B 会把说话人标签一起吐出来（「星：说点啥」），云端偶尔带空行或
         半截链接；以前只有部分分支记得调 `_tidy_reply`，漏掉的分支就把这些
         脏东西直接放到界面上。这里统一过一遍，幂等，重复调无害。
+
+        陪伴模式额外过 121Pro 输出策略层：最多两句、去掉句末追问
+        （权重学不会的用规则兜底，只做减法）。
         """
         return cls._tidy_reply(text or "")
+
+    def _policy_finalize(self, text):
+        """统一收尾 + 陪伴模式输出策略（最多两句、去句末追问）。"""
+        out = self._finalize_reply(text)
+        try:
+            if out and self._companion_on():
+                import output_policy
+                out = output_policy.finalize(out, max_sentences=2) or out
+        except Exception:
+            pass
+        return out
 
     def _cloud_answer(self, prompt, system=None):
         """云端作答统一收口：去空行、去结尾多余的反问；带资料时数字不接地就重答一次。"""
@@ -5274,7 +5288,7 @@ class AI_Agent:
                     "可以 /导入大脑：<引擎目录 或 .gguf 路径>，或去设置里填云端 API。"), "none"
         if active == "hybrid":
             ans, used = self._hybrid_chat(prompt, system)
-            return self._finalize_reply(ans), used
+            return self._policy_finalize(ans), used
         if active == "local" and not self.soul.get("local_ready", False):
             active = "cloud"
         backends = list(self.soul.get("backends", {}).keys())
@@ -5291,9 +5305,9 @@ class AI_Agent:
                     ans = self.chat_req(name, self._local_prompt(prompt),
                                         self._local_system(_sys_local))
                     # `_local_guard` 里已经带 `_with_source`，别在外面再补一次
-                    ans = self._finalize_reply(self._local_guard(prompt, system, ans, question))
+                    ans = self._policy_finalize(self._local_guard(prompt, system, ans, question))
                 else:
-                    ans = self._finalize_reply(self.chat_req(name, prompt, system))
+                    ans = self._policy_finalize(self.chat_req(name, prompt, system))
                 return ans, name
             except Exception as e:
                 last_err = e
@@ -5875,7 +5889,7 @@ class AI_Agent:
                 early = self.mods.try_early_reply(text)
             if early:
                 mid, reply = early
-                reply = self._finalize_reply(self._polish_mod_reply(mid, text, reply))
+                reply = self._policy_finalize(self._polish_mod_reply(mid, text, reply))
                 self.log(f"AI (mod:{mid})", reply)
                 self._push_history(text, reply)
                 self.finish_process(); return
