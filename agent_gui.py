@@ -2868,6 +2868,7 @@ class AI_Agent:
         self.header = header
         top = tk.Frame(header, bg=UI_CARD)
         top.pack(fill=tk.X, padx=14, pady=(10, 6))
+        self._top_row = top
         tk.Label(top, text="Aster", font=FONT_TITLE, bg=UI_CARD, fg=UI_TEXT).pack(side=tk.LEFT)
         tk.Label(top, text=f"v{APP_VERSION}", font=("Microsoft YaHei UI", 8), bg="#eaf1ff",
                  fg=UI_ACCENT_DK, padx=6, pady=1).pack(side=tk.LEFT, padx=(8, 0), pady=(6, 0))
@@ -2875,6 +2876,11 @@ class AI_Agent:
         self.comp_badge = tk.Label(top, text="", font=("Microsoft YaHei UI", 9, "bold"),
                                    bg=UI_CARD, fg=UI_CARD, padx=8, pady=1)
         self.comp_badge.pack(side=tk.LEFT, padx=(10, 0), pady=(4, 0))
+        # 沉浸陪伴时才有：一键退回普通模式
+        self._comp_exit = tk.Button(top, text="退出陪伴", command=self.toggle_companion,
+                                    font=("Microsoft YaHei UI", 9), bg="#f6dbe6", fg="#8c1140",
+                                    activebackground="#eec7d7", activeforeground="#8c1140",
+                                    relief="flat", bd=0, padx=10, pady=2, cursor="hand2")
         self._backend_box = tk.Frame(top, bg=UI_CARD)
         self._backend_box.pack(side=tk.RIGHT)
         self._rebuild_backend_radios(self._backend_box)
@@ -2882,6 +2888,7 @@ class AI_Agent:
         # ---- 工具栏 ----
         tools = tk.Frame(header, bg=UI_CARD)
         tools.pack(fill=tk.X, padx=14, pady=(0, 10))
+        self._tools_row = tools
         # 调试/降级开关放在「副身份」行右侧：工具栏按钮多，窗口一窄就会被挤掉
         self._mode_btns = {}
         for text, cmd in (("📖 指令", self.open_cmd_panel), ("⚙ 设置", self.open_set_panel),
@@ -2896,6 +2903,7 @@ class AI_Agent:
         # ---- 副身份 ----
         sub = tk.Frame(root, bg=UI_BG)
         sub.pack(fill=tk.X, padx=14, pady=(8, 0))
+        self._sub_row = sub
         tk.Label(sub, text="主身份 Aster（固定）", font=FONT_UI_S, bg=UI_BG, fg=UI_OK).pack(side=tk.LEFT)
         tk.Label(sub, text="· 副身份", font=FONT_UI_S, bg=UI_BG, fg=UI_MUTED).pack(side=tk.LEFT, padx=(12, 6))
         self.sub_entry = self._make_entry(sub, width=18)
@@ -2910,6 +2918,7 @@ class AI_Agent:
         # ---- 状态栏（先占底部，再放输入区，最后让对话区吃满剩余）----
         status = tk.Frame(root, bg=UI_CARD, highlightthickness=1, highlightbackground=UI_LINE)
         status.pack(fill=tk.X, side=tk.BOTTOM)
+        self._status_bar = status
         self._status_left = tk.Label(status, text="", font=("Microsoft YaHei UI", 8),
                                      bg=UI_CARD, fg=UI_MUTED)
         self._status_left.pack(side=tk.LEFT, padx=12, pady=5)
@@ -2920,6 +2929,7 @@ class AI_Agent:
         # ---- 输入区 ----
         bottom = tk.Frame(root, bg=UI_BG)
         bottom.pack(fill=tk.X, side=tk.BOTTOM, padx=14, pady=(8, 8))
+        self._input_area = bottom
         tk.Label(bottom, text="Enter 发送 · Shift+Enter 换行 · ↑/↓ 翻历史",
                  font=("Microsoft YaHei UI", 9), bg=UI_BG, fg=UI_MUTED).pack(side=tk.BOTTOM, anchor="w", pady=(4, 0))
         row = tk.Frame(bottom, bg=UI_BG)
@@ -4632,11 +4642,12 @@ class AI_Agent:
             save_json(SOUL_JSON, self.soul)
             if getattr(self, "root", None) is not None and not os.environ.get("ASTER_NO_DIALOG"):
                 messagebox.showinfo(
-                    "陪伴模式（实验）",
-                    "陪伴模式下，Aster 是一个女孩。\n\n"
-                    "我们推荐优先使用云端 API 或混合模式；本地模式当前的陪伴能力不强，"
-                    "更建议只在无网时使用。\n\n"
-                    "内容均为 AI 生成，请勿过度带入现实（尤其是本地模式）。",
+                    "陪伴之外",
+                    "从这一刻起，Aster 是个女孩，不是助手。\n\n"
+                    "她住在本地时还生涩，说话会笨一点；想让她更自然，优先用云端或混合。\n"
+                    "没网的时候，本地版也够陪你坐一会儿。\n\n"
+                    "她说的话都是 AI 生成的，别太当真，也别太用力。\n"
+                    "想回到普通模式，点右上角「退出陪伴」。",
                     parent=getattr(self, "root", None))
         info = ""
         st = getattr(self, "_comp_state", None)
@@ -4697,6 +4708,49 @@ class AI_Agent:
             except tk.TclError:
                 pass
         self._refresh_comp_badge()
+        self._apply_companion_ui()
+
+    def _apply_companion_ui(self):
+        """沉浸陪伴：藏起工具栏/副身份/状态栏/后端切换，只留她、天数和一句输入。"""
+        on = bool((self.soul.get("companion") or {}).get("enabled"))
+        exit_btn = getattr(self, "_comp_exit", None)
+        if exit_btn is None:
+            return
+
+        def _safe(fn):
+            try:
+                fn()
+            except tk.TclError:
+                pass
+
+        if on:
+            for w in (getattr(self, "_tools_row", None), getattr(self, "_sub_row", None),
+                      getattr(self, "_status_bar", None), getattr(self, "_backend_box", None)):
+                if w is not None:
+                    _safe(w.pack_forget)
+            _safe(lambda: exit_btn.pack(side=tk.RIGHT, padx=(0, 12), pady=(2, 0)))
+            if getattr(self, "chat", None) is not None:
+                self.chat.configure(bg="#fffafc")
+            _safe(lambda: self.root.title("Aster"))
+            return
+
+        _safe(exit_btn.pack_forget)
+        tools = getattr(self, "_tools_row", None)
+        if tools is not None and not tools.winfo_ismapped():
+            _safe(lambda: tools.pack(fill=tk.X, padx=14, pady=(0, 10)))
+        sub = getattr(self, "_sub_row", None)
+        status = getattr(self, "_status_bar", None)
+        if sub is not None and not sub.winfo_ismapped():
+            _safe(lambda: sub.pack(fill=tk.X, padx=14, pady=(8, 0), before=status)
+                  if status is not None else sub.pack(fill=tk.X, padx=14, pady=(8, 0)))
+        if status is not None and not status.winfo_ismapped():
+            _safe(lambda: status.pack(fill=tk.X, side=tk.BOTTOM))
+        backend = getattr(self, "_backend_box", None)
+        if backend is not None and not backend.winfo_ismapped():
+            _safe(lambda: backend.pack(side=tk.RIGHT))
+        if getattr(self, "chat", None) is not None:
+            self.chat.configure(bg=UI_CARD)
+        _safe(lambda: self.root.title(f"Aster AI - v{APP_VERSION}"))
 
     def _refresh_comp_badge(self):
         """陪伴徽标：开→「💗 陪伴中 · 第N天」常亮；关→隐藏。（阶段/亲近度暂时只做内部彩蛋，不显示）"""
