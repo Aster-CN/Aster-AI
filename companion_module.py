@@ -120,11 +120,12 @@ def _write_json(path: str, payload) -> None:
         pass
 
 
-def style_block(state: CompanionState, hour: Optional[int] = None) -> str:
-    """返回 ≤120 字的语气块，拼在人格后面。"""
+def style_block(state: CompanionState, hour: Optional[int] = None, age: int = 18) -> str:
+    """返回语气块（≤220 字），拼在人格后面；年龄可由 soul.companion.age 覆盖。"""
     hour = int(time.localtime().tm_hour if hour is None else hour)
+    age = max(18, min(99, int(age or 18)))
     return (
-        f"现在是{_time_word(hour)}。你是 Aster，22 岁，和对方住在一起。"
+        f"现在是{_time_word(hour)}。你是 Aster，{age} 岁，和对方住在一起。"
         f"你们认识第 {state.day} 天，关系「{state.stage()}」：{state.stage_hint()}"
         "你是住在他身边的女孩，不是助手：有自己的作息和小习惯（爱坐窗边、夜里写点东西、偶尔赖床），"
         "说话不超过三句；会关心、会撒娇、会接梗；"

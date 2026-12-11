@@ -2961,6 +2961,11 @@ class AI_Agent:
                                   activeforeground="#ffffff", relief="flat", bd=0,
                                   padx=30, cursor="hand2")
         self.send_btn.pack(fill=tk.BOTH, expand=True)
+        # 陪伴模式：让对方先开口（只在陪伴界面显示）
+        self.comp_speak_btn = tk.Button(btn_wrap, text="💬 让她先说", command=self._companion_speak_first,
+                                        font=FONT_UI_B, bg=UI_CARD, fg=UI_TEXT,
+                                        activebackground="#ffe1ec", activeforeground="#b0124f",
+                                        relief="flat", bd=0, padx=12, cursor="hand2")
         self._placeholder(self.entry, "说点什么…")
 
         # ---- 对话区 ----
@@ -4535,13 +4540,102 @@ class AI_Agent:
         self._comp_state = _companion.CompanionState.load(self._comp_state_path)
         file_log("陪伴", f"状态载入 亲近={self._comp_state.affection} 天={self._comp_state.day}")
 
+    def _companion_speak_first(self):
+        """陪伴模式：对方没开口时，让她先说一句（不产生用户气泡）。"""
+        if getattr(self, "_busy", False) or getattr(self, "_comp_speaking", False):
+            return
+        if not self._companion_on() or not getattr(self, "_comp_state", None):
+            return
+        self._comp_speaking = True
+        self.log("系统", "💬 让她先开口…")
+
+        def run():
+            try:
+                backend = str(self.soul.get("active_backend") or "local")
+                if backend not in ("local", "hybrid", "cloud"):
+                    backend = "local"
+                prompt = ("（现在你先开口。说一句很短的日常话，一两句就好；"
+                          "不要问句，不要提你是 AI，不要解释，不要重复上一句。）")
+                ans = self.chat_req(backend, prompt, self.brain_system())
+                ans = self._policy_finalize(ans).strip() or "我在呢。"
+                self._ui_call(lambda: self._deliver_speak_first(ans))
+            except Exception as e:  # noqa: BLE001
+                file_log("陪伴", f"先开口失败: {e}")
+                self._ui_call(lambda: self.log("系统", "⚠ 这会儿开不了口，等会儿再试。"))
+            finally:
+                self._comp_speaking = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _deliver_speak_first(self, text):
+        self.log("AI", str(text))
+        try:
+            self._push_history("（她先开口）", str(text))
+        except Exception as e:  # noqa: BLE001
+            file_log("陪伴", f"先开口记历史失败: {e}")
+
+    COMPANION_FILES = ("companion_state.json", "companion_diary.json", "companion_recent.json")
+
+    def _companion_export(self, arg=""):
+        """导出陪伴记录（状态+日记+最近对话）为一个 JSON，换设备接续。"""
+        out = (arg or "").strip().strip('"')
+        if not out:
+            out = os.path.join(CURRENT_DIR, "aster-companion-export.json")
+        data = {"app": "AsterAI", "version": APP_VERSION,
+                "exported": time.strftime("%Y-%m-%d %H:%M:%S"), "files": {}}
+        base = os.path.join(CURRENT_DIR, "data")
+        for name in self.COMPANION_FILES:
+            p = os.path.join(base, name)
+            if os.path.exists(p):
+                try:
+                    data["files"][name] = load_json(p, None)
+                except Exception:
+                    pass
+        if not data["files"]:
+            self.log("系统", "⚠ 还没有陪伴记录可导出（先开启陪伴聊几句）。")
+            return
+        try:
+            save_json(out, data)
+        except Exception as e:  # noqa: BLE001
+            self.log("系统", f"❌ 导出失败：{e}")
+            return
+        self.log("系统", f"📦 陪伴记录已导出：{out}（{len(data['files'])} 个文件）\n"
+                         "换设备后发 /导入陪伴：<这个文件> 就能接上。")
+
+    def _companion_import(self, arg=""):
+        """导入陪伴记录，接续天数、亲近度与日记。"""
+        path = (arg or "").strip().strip('"')
+        if not path or not os.path.exists(path):
+            self.log("系统", "用法：/导入陪伴：D:\\path\\aster-companion-export.json")
+            return
+        data = load_json(path, None) or {}
+        files = data.get("files") or {}
+        if not isinstance(files, dict) or not files:
+            self.log("系统", "❌ 这个文件里没有陪伴记录。")
+            return
+        base = os.path.join(CURRENT_DIR, "data")
+        os.makedirs(base, exist_ok=True)
+        n = 0
+        for name, payload in files.items():
+            if name not in self.COMPANION_FILES:
+                continue
+            try:
+                save_json(os.path.join(base, name), payload)
+                n += 1
+            except Exception as e:  # noqa: BLE001
+                file_log("陪伴", f"导入 {name} 失败: {e}")
+        self._companion_init()
+        self._refresh_mode_btns()
+        self.log("系统", f"✅ 陪伴记录已导入（{n} 个文件），天数/亲近度/日记已接续。")
+
     def _companion_block(self):
         if not ((getattr(self, "soul", {}) or {}).get("companion") or {}).get("enabled"):
             return ""
         if not getattr(self, "_comp_state", None):
             return ""
         try:
-            block = _companion.style_block(self._comp_state)
+            age = int((self.soul.get("companion") or {}).get("age") or 18)
+            block = _companion.style_block(self._comp_state, age=age)
             recent = _companion.recent_context(self._comp_diary_path, limit=2)
         except Exception:
             return ""
@@ -4844,6 +4938,9 @@ class AI_Agent:
                 if w is not None:
                     _safe(w.pack_forget)
             _safe(lambda: exit_btn.pack(side=tk.RIGHT, padx=(0, 12), pady=(2, 0)))
+            speak_btn = getattr(self, "comp_speak_btn", None)
+            if speak_btn is not None:
+                _safe(lambda: speak_btn.pack(side=tk.RIGHT, padx=(0, 8), fill=tk.Y))
             if getattr(self, "chat", None) is not None:
                 self.chat.configure(bg="#fffafc")
             _safe(lambda: self.root.title("Aster"))
@@ -4852,6 +4949,9 @@ class AI_Agent:
             return
 
         _safe(exit_btn.pack_forget)
+        speak_btn = getattr(self, "comp_speak_btn", None)
+        if speak_btn is not None:
+            _safe(speak_btn.pack_forget)
         tools = getattr(self, "_tools_row", None)
         if tools is not None and not tools.winfo_ismapped():
             _safe(lambda: tools.pack(fill=tk.X, padx=14, pady=(0, 10)))
@@ -7129,6 +7229,10 @@ class AI_Agent:
                      + "｜模型 " + (fp.get("model") or "—") + "（" + str(size_mb) + " MB）"
                      + "｜引擎 " + (os.path.basename(st.get("server") or "—"))
                      + "｜目录 " + str(st["engine_dir"]))
+        elif main == "/导出陪伴":
+            self._companion_export(arg)
+        elif main == "/导入陪伴":
+            self._companion_import(arg)
         elif main in ("/导入大脑", "/导入模型"):
             ok, msg = import_brain(arg, self.soul)
             if ok:
