@@ -2716,6 +2716,7 @@ class AI_Agent:
 
     def __init__(self, root):
         self.root = root
+        self.root.report_callback_exception = self._report_cb_exc
         self.root.title(f"Aster AI - v{APP_VERSION}")
         _set_window_icon(self.root)
 
@@ -4674,6 +4675,59 @@ class AI_Agent:
             self._input_state(True)
         threading.Thread(target=run, daemon=True).start()
 
+    def _report_cb_exc(self, exc, val, tb):
+        """Tk 回调里的异常在 pythonw 下是静默的，统一落盘。"""
+        import traceback
+        text = "".join(traceback.format_exception(exc, val, tb))
+        try:
+            os.makedirs(os.path.join(HOME_DIR, "logs"), exist_ok=True)
+            with open(os.path.join(HOME_DIR, "logs", "crash.log"), "a", encoding="utf-8") as f:
+                f.write("\n[%s]\n%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+        except OSError:
+            pass
+        file_log("崩溃", (text.strip().splitlines() or ["?"])[-1][:200])
+
+    def _companion_notice(self):
+        """首次进陪伴的说明窗：带「不再显示」。"""
+        win = tk.Toplevel(self.root)
+        win.title("陪伴之外")
+        win.transient(self.root)
+        win.resizable(False, False)
+        win.configure(bg=UI_CARD)
+        body = ("从这里开始，Aster 不只是助手——她是你最亲密的女孩，也是一个朋友。\n\n"
+                "她住在本地时还生涩，话说得笨一点；想让她更自然，优先用云端或混合。\n"
+                "没网的时候，本地版也够陪你坐一会儿。\n\n"
+                "她说的话都是 AI 生成的，别太当真，也别太用力。\n"
+                "想回到普通模式，点右上角「退出陪伴」。")
+        tk.Label(win, text=body, justify=tk.LEFT, bg=UI_CARD, fg=UI_TEXT,
+                 font=FONT_UI, wraplength=430).pack(padx=24, pady=(22, 12), anchor="w")
+        muted = tk.BooleanVar(value=bool((self.soul.get("companion") or {}).get("notice_muted")))
+        tk.Checkbutton(win, text="不再显示", variable=muted, bg=UI_CARD, fg=UI_TEXT,
+                       activebackground=UI_CARD, selectcolor=UI_CARD,
+                       font=FONT_UI_S, bd=0, highlightthickness=0).pack(padx=22, anchor="w")
+
+        def _close():
+            if muted.get():
+                comp = self.soul.setdefault("companion", {})
+                comp["notice_muted"] = True
+                save_json(SOUL_JSON, self.soul)
+            win.destroy()
+
+        tk.Button(win, text="知道了", command=_close, bg=UI_ACCENT, fg="white",
+                  activebackground=UI_ACCENT_DK, activeforeground="white",
+                  relief="flat", font=FONT_UI_B, padx=22, pady=4,
+                  cursor="hand2").pack(pady=(10, 20))
+        win.update_idletasks()
+        try:
+            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            rw, rh = self.root.winfo_width(), self.root.winfo_height()
+            ww, wh = win.winfo_width(), win.winfo_height()
+            win.geometry("+%d+%d" % (rx + (rw - ww) // 2, ry + (rh - wh) // 3))
+        except tk.TclError:
+            pass
+        win.grab_set()
+        self.root.wait_window(win)
+
     def toggle_companion(self):
         """陪伴模式（实验）：开关 soul.companion.enabled；开启后注入阶段语气、记相处日记。"""
         self._boot_finish()
@@ -4682,18 +4736,11 @@ class AI_Agent:
         comp["enabled"] = on
         save_json(SOUL_JSON, self.soul)
         self._companion_init()
-        if on and not comp.get("notice_seen"):
+        if on and not comp.get("notice_seen") and not comp.get("notice_muted"):
             comp["notice_seen"] = True
             save_json(SOUL_JSON, self.soul)
             if getattr(self, "root", None) is not None and not os.environ.get("ASTER_NO_DIALOG"):
-                messagebox.showinfo(
-                    "陪伴之外",
-                    "从这里开始，Aster 不只是助手——她是你最亲密的女孩，也是一个朋友。\n\n"
-                    "她住在本地时还生涩，话说得笨一点；想让她更自然，优先用云端或混合。\n"
-                    "没网的时候，本地版也够陪你坐一会儿。\n\n"
-                    "她说的话都是 AI 生成的，别太当真，也别太用力。\n"
-                    "想回到普通模式，点右上角「退出陪伴」。",
-                    parent=getattr(self, "root", None))
+                self._companion_notice()
         info = ""
         st = getattr(self, "_comp_state", None)
         if on and st is not None:
@@ -4914,7 +4961,14 @@ class AI_Agent:
         if self._companion_quiet(sender, msg):
             return
         _mode = "companion" if (self.soul.get("companion") or {}).get("enabled") else "main"
-        self._ui_call(lambda: self._append_to_chat(sender, msg, mode=_mode))
+        self._ui_call(lambda: self._append_ui(sender, msg, _mode))
+
+    def _append_ui(self, sender, msg, mode):
+        try:
+            self._append_to_chat(sender, msg, mode=mode)
+        except TypeError:
+            # 测试/旧插件里的简化实现只收 (sender, msg)
+            self._append_to_chat(sender, msg)
 
     _COMPANION_QUIET = ("启动成功", "请求后端", "内嵌大脑就绪", "MOD 4 个",
                         "已加载", "Agent 模式已锁", "预热还在后台跑")
@@ -4931,7 +4985,7 @@ class AI_Agent:
         if self._boot_swallow(sender, msg):
             return
         _mode = "companion" if (self.soul.get("companion") or {}).get("enabled") else "main"
-        self._ui_call(lambda: self._append_to_chat(sender, msg, mode=_mode))
+        self._ui_call(lambda: self._append_ui(sender, msg, _mode))
 
     def _log_ui(self, sender, msg):
         self._append_to_chat(sender, msg)
@@ -7127,6 +7181,17 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.dirname(_tp))
         sys.argv = [_tname, *_rest]
         raise SystemExit(_m2.main())
+    def _log_uncaught(etype, value, tb):
+        import traceback
+        try:
+            os.makedirs(os.path.join(APP_DIR, "logs"), exist_ok=True)
+            with open(os.path.join(APP_DIR, "logs", "crash.log"), "a", encoding="utf-8") as f:
+                f.write("\n[%s]\n%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                         "".join(traceback.format_exception(etype, value, tb))))
+        except OSError:
+            pass
+
+    sys.excepthook = _log_uncaught
     _enable_dpi()
     # 便携版：第一次点开就把骨架的三份数据补上，之后再检查大脑
     ensure_home_files()
