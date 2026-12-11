@@ -3687,7 +3687,7 @@ class AI_Agent:
         try:
             if out and self._companion_on():
                 import output_policy
-                out = output_policy.finalize(out, max_sentences=2) or out
+                out = output_policy.finalize(out, max_sentences=3) or out
         except Exception:
             pass
         return out

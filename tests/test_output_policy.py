@@ -17,19 +17,22 @@ class OutputPolicyTest(unittest.TestCase):
         for s in ("我在。", "风大，走路小心点。", "别急着开门。"):
             self.assertFalse(is_question(s), s)
 
-    def test_drops_trailing_question(self) -> None:
-        self.assertEqual(finalize("风大，我走回来的。你那边呢？"), "风大，我走回来的。")
+    def test_keeps_single_trailing_question(self) -> None:
+        self.assertEqual(finalize("风大，我走回来的。你那边呢？"), "风大，我走回来的。你那边呢？")
 
-    def test_keeps_first_when_all_questions(self) -> None:
+    def test_drops_extra_questions_beyond_one(self) -> None:
+        out = finalize("你回来了？吃饭了吗？今天冷吗？")
+        self.assertEqual(out, "你回来了？")
+
+    def test_caps_three_sentences(self) -> None:
+        out = finalize("我今天加班。回来路上风很大。饭还没吃。灯还亮着。")
+        self.assertEqual(out, "我今天加班。回来路上风很大。饭还没吃。")
+
+    def test_keep_first_when_all_questions(self) -> None:
         self.assertEqual(finalize("你在吗？"), "你在吗？")
 
-    def test_caps_two_sentences(self) -> None:
-        out = finalize("我今天加班。回来路上风很大。饭还没吃。")
-        self.assertEqual(out, "我今天加班。回来路上风很大。")
-
-    def test_mixed_two_sentence_keeps_non_question(self) -> None:
-        out = finalize("你先坐会儿。是不是累了？")
-        self.assertEqual(out, "你先坐会儿。")
+    def test_drop_all_questions_legacy(self) -> None:
+        self.assertEqual(finalize("风大。你还好吗？", drop_questions=True), "风大。")
 
     def test_empty_input(self) -> None:
         self.assertEqual(finalize(""), "")

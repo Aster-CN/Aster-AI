@@ -45,7 +45,7 @@ class CompanionStateTests(unittest.TestCase):
 
     def test_style_block_short_and_no_forbidden(self):
         block = style_block(CompanionState(affection=80, day=12), hour=22)
-        self.assertLessEqual(len(block), 130)
+        self.assertLessEqual(len(block), 220)  # 2026-12-11 人格块扩为“同居女孩”，上限放宽
         for word in ("您", "Qwen", "通义", "模型"):
             self.assertNotIn(word, block)
         self.assertIn("晚上", block)
