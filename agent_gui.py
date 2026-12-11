@@ -4642,7 +4642,7 @@ class AI_Agent:
         st = getattr(self, "_comp_state", None)
         if on and st is not None:
             try:
-                info = f" · 第{int(st.day)}天 · {st.stage()}"
+                info = f" · 第{int(st.day)}天"
             except Exception:
                 info = ""
         self.log("系统", ("💗 陪伴模式已开启" if on else "💗 陪伴模式已关闭") + info
@@ -4699,7 +4699,7 @@ class AI_Agent:
         self._refresh_comp_badge()
 
     def _refresh_comp_badge(self):
-        """陪伴徽标：开→「💗 陪伴中 · 第N天 · 阶段」常亮；关→隐藏。"""
+        """陪伴徽标：开→「💗 陪伴中 · 第N天」常亮；关→隐藏。（阶段/亲近度暂时只做内部彩蛋，不显示）"""
         badge = getattr(self, "comp_badge", None)
         if badge is None:
             return
@@ -4716,7 +4716,7 @@ class AI_Agent:
                     stage = str(st.stage())
                 except Exception:
                     stage = ""
-            text = f"💗 陪伴中 · 第{day}天" + (f" · {stage}" if stage else "")
+            text = f"💗 陪伴中 · 第{day}天"
             badge.configure(text=text, bg="#ffe1ec", fg="#b0124f")
         except tk.TclError:
             pass
