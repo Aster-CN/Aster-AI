@@ -4484,6 +4484,7 @@ class AI_Agent:
             self._comp_state.bump(affection=2, trust=1)
             _companion.append_diary(self._comp_diary_path, user_text, reply, self._comp_state)
             self._comp_state.save(self._comp_state_path)
+            self._ui_call(self._refresh_comp_badge)
         except Exception as e:
             file_log("陪伴", f"记录失败: {e}")
 
