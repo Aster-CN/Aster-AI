@@ -39,6 +39,7 @@ HOME_DIR = os.path.abspath(os.environ.get("ASTER_HOME") or APP_DIR)
 CURRENT_DIR = HOME_DIR          # 兼容历史引用：数据、日志、模组都按 HOME 走
 SOUL_JSON = os.path.join(HOME_DIR, "aster_soul.json")
 MEMORY_JSON = os.path.join(HOME_DIR, "aster_memory.json")
+COMPANION_RECENT = os.path.join(CURRENT_DIR, "data", "companion_recent.json")
 CLOUD_DB = os.path.join(HOME_DIR, "aster_cloud.db")
 MODEFILE_PATH = os.path.join(HOME_DIR, "Modelfile.aster")
 
@@ -2744,7 +2745,15 @@ class AI_Agent:
         init_cloud_db()
         migrated = self._migrate()
         cleaned = self._clean_memory()
+
+        # 2026-12-11：启动永远落在主界面；陪伴要手动进（天数/日记/关系照常保留）
+        _comp = self.soul.setdefault("companion", {})
+        if _comp.get("enabled"):
+            _comp["enabled"] = False
+            save_json(SOUL_JSON, self.soul)
         self._companion_init()
+        self._chat_mode = "main"
+        self._transcripts = {"main": [], "companion": []}
 
         self.is_processing = False
         self._debug_on = DEFAULT_DEBUG
@@ -3044,7 +3053,40 @@ class AI_Agent:
             return "mod"
         return "sys"
 
-    def _append_to_chat(self, sender, msg):
+    def _insert_chat_line(self, sender, msg, kind):
+        chat = getattr(self, "chat", None)
+        if chat is None:
+            return
+        try:
+            chat.configure(state="normal")
+            chat.insert(tk.END, "\n", ("gap",))
+            chat.insert(tk.END, f"{sender}  {time.strftime('%H:%M')}\n", (f"h_{kind}",))
+            chat.insert(tk.END, f"{msg}\n", (f"b_{kind}",))
+            if int(chat.index("end-1c").split(".")[0]) > 800:
+                chat.delete("1.0", "200.0")
+            chat.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _render_transcript(self):
+        """主界面与陪伴界面各留各的对话，切换时整块重画。"""
+        chat = getattr(self, "chat", None)
+        if chat is None:
+            return
+        try:
+            chat.configure(state="normal")
+            chat.delete("1.0", "end")
+            chat.configure(state="disabled")
+        except Exception:
+            return
+        for sender, msg, kind in (getattr(self, "_transcripts", {}) or {}).get(self._chat_mode, []):
+            self._insert_chat_line(sender, msg, kind)
+            try:
+                chat.see(tk.END)
+            except Exception:
+                pass
+
+    def _append_to_chat(self, sender, msg, mode=None):
         chat = getattr(self, "chat", None)
         if chat is None:
             return
@@ -3053,13 +3095,13 @@ class AI_Agent:
             if kind == "ai" and (self.soul.get("companion") or {}).get("enabled"):
                 sender = "Aster"
             at_bottom = chat.yview()[1] >= 0.985
-            chat.configure(state="normal")
-            chat.insert(tk.END, "\n", ("gap",))
-            chat.insert(tk.END, f"{sender}  {time.strftime('%H:%M')}\n", (f"h_{kind}",))
-            chat.insert(tk.END, f"{msg}\n", (f"b_{kind}",))
-            if int(chat.index("end-1c").split(".")[0]) > 800:
-                chat.delete("1.0", "200.0")
-            chat.configure(state="disabled")
+            rec = getattr(self, "_transcripts", None)
+            if rec is not None:
+                # mode 在写日志那一刻钉死；没传才按当前开关判断
+                if mode is None:
+                    mode = "companion" if (self.soul.get("companion") or {}).get("enabled") else "main"
+                rec.setdefault(mode, []).append((sender, msg, kind))
+            self._insert_chat_line(sender, msg, kind)
             if at_bottom or kind == "user":
                 chat.see(tk.END)
         except Exception:
@@ -4472,12 +4514,15 @@ class AI_Agent:
             pass
         self._comp_state_path = os.path.join(CURRENT_DIR, "data", "companion_state.json")
         self._comp_diary_path = os.path.join(CURRENT_DIR, "data", "companion_diary.json")
+        self._comp_recent = (load_json(COMPANION_RECENT, {"recent_dialogs": []}) or {}).get("recent_dialogs", [])
         if not self._companion_on():
             return
         self._comp_state = _companion.CompanionState.load(self._comp_state_path)
         file_log("陪伴", f"状态载入 亲近={self._comp_state.affection} 天={self._comp_state.day}")
 
     def _companion_block(self):
+        if not ((getattr(self, "soul", {}) or {}).get("companion") or {}).get("enabled"):
+            return ""
         if not getattr(self, "_comp_state", None):
             return ""
         try:
@@ -4643,8 +4688,8 @@ class AI_Agent:
             if getattr(self, "root", None) is not None and not os.environ.get("ASTER_NO_DIALOG"):
                 messagebox.showinfo(
                     "陪伴之外",
-                    "从这一刻起，Aster 是个女孩，不是助手。\n\n"
-                    "她住在本地时还生涩，说话会笨一点；想让她更自然，优先用云端或混合。\n"
+                    "从这里开始，Aster 不只是助手——她是你最亲密的女孩，也是一个朋友。\n\n"
+                    "她住在本地时还生涩，话说得笨一点；想让她更自然，优先用云端或混合。\n"
                     "没网的时候，本地版也够陪你坐一会儿。\n\n"
                     "她说的话都是 AI 生成的，别太当真，也别太用力。\n"
                     "想回到普通模式，点右上角「退出陪伴」。",
@@ -4656,10 +4701,16 @@ class AI_Agent:
                 info = f" · 第{int(st.day)}天"
             except Exception:
                 info = ""
-        self.log("系统", ("💗 陪伴模式已开启" if on else "💗 陪伴模式已关闭") + info
-                 + ("（接下来每轮会带阶段语气、记相处；徽标常亮）" if on else ""))
         if on:
+            self.log("系统", "💗 陪伴模式已开启" + info
+                     + "（接下来每轮会带阶段语气、记相处；徽标常亮）")
             self.log("AI", "我在。今天想说什么都行。")
+        else:
+            # 退出提示只留在陪伴那一侧，主界面不留痕
+            _rec = getattr(self, "_transcripts", None)
+            if _rec is not None:
+                _rec.setdefault("companion", []).append(
+                    ("系统", "💗 陪伴模式已关闭" + info, "sys"))
         self._refresh_mode_btns()
 
     def toggle_agent_mode(self):
@@ -4716,6 +4767,9 @@ class AI_Agent:
         exit_btn = getattr(self, "_comp_exit", None)
         if exit_btn is None:
             return
+        mode = "companion" if on else "main"
+        switched = mode != getattr(self, "_chat_mode", "main")
+        self._chat_mode = mode
 
         def _safe(fn):
             try:
@@ -4732,6 +4786,8 @@ class AI_Agent:
             if getattr(self, "chat", None) is not None:
                 self.chat.configure(bg="#fffafc")
             _safe(lambda: self.root.title("Aster"))
+            if switched:
+                self._render_transcript()
             return
 
         _safe(exit_btn.pack_forget)
@@ -4751,6 +4807,8 @@ class AI_Agent:
         if getattr(self, "chat", None) is not None:
             self.chat.configure(bg=UI_CARD)
         _safe(lambda: self.root.title(f"Aster AI - v{APP_VERSION}"))
+        if switched:
+            self._render_transcript()
 
     def _refresh_comp_badge(self):
         """陪伴徽标：开→「💗 陪伴中 · 第N天」常亮；关→隐藏。（阶段/亲近度暂时只做内部彩蛋，不显示）"""
@@ -4855,7 +4913,8 @@ class AI_Agent:
             return
         if self._companion_quiet(sender, msg):
             return
-        self._ui_call(lambda: self._append_to_chat(sender, msg))
+        _mode = "companion" if (self.soul.get("companion") or {}).get("enabled") else "main"
+        self._ui_call(lambda: self._append_to_chat(sender, msg, mode=_mode))
 
     _COMPANION_QUIET = ("启动成功", "请求后端", "内嵌大脑就绪", "MOD 4 个",
                         "已加载", "Agent 模式已锁", "预热还在后台跑")
@@ -4871,7 +4930,8 @@ class AI_Agent:
         file_log(sender, msg)
         if self._boot_swallow(sender, msg):
             return
-        self._ui_call(lambda: self._append_to_chat(sender, msg))
+        _mode = "companion" if (self.soul.get("companion") or {}).get("enabled") else "main"
+        self._ui_call(lambda: self._append_to_chat(sender, msg, mode=_mode))
 
     def _log_ui(self, sender, msg):
         self._append_to_chat(sender, msg)
@@ -4895,7 +4955,8 @@ class AI_Agent:
             file_log("历史", f"回复过短，不进上下文: {text[:20]!r}"); return
         if self._is_meta_reply(text):
             file_log("历史", f"回复在复述提示词，不进上下文: {text[:40]!r}"); return
-        rd = self.memory.get("recent_dialogs", []) or []
+        comp_on = bool((self.soul.get("companion") or {}).get("enabled"))
+        rd = (self._comp_recent if comp_on else self.memory.get("recent_dialogs", [])) or []
         if rd and self._same_reply(text, rd[-1].get("ai")):
             # 复读一旦进了历史，下一轮又会被当成「自己说过的话」学一遍，污染会滚起来
             file_log("历史", f"与上一轮回复重复，不进上下文: {text[:40]!r}"); return
@@ -4904,12 +4965,17 @@ class AI_Agent:
                     and self._same_reply(text, d.get("ai"))):
                 file_log("历史", "同一问答已记过，不重复入栈"); return
         rd.append({"time": get_real_time(), "user": user, "ai": text})
-        self.memory["recent_dialogs"] = rd[-50:]
-        save_json(MEMORY_JSON, self.memory)
+        if comp_on:
+            self._comp_recent = rd[-50:]
+            save_json(COMPANION_RECENT, {"recent_dialogs": self._comp_recent})
+        else:
+            self.memory["recent_dialogs"] = rd[-50:]
+            save_json(MEMORY_JSON, self.memory)
 
     def _recent_pairs(self, n=2):
         """取最近几轮对话喂给模型；紧挨着的重复回复只留一条（清历史污染的旧账）。"""
-        rd = self.memory.get("recent_dialogs", []) or []
+        comp_on = bool((self.soul.get("companion") or {}).get("enabled"))
+        rd = (self._comp_recent if comp_on else self.memory.get("recent_dialogs", [])) or []
         out = []
         for d in rd[-8:]:
             if out and self._same_reply(d.get("ai"), out[-1].get("ai")):
