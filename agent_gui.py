@@ -5,6 +5,7 @@ from tkinter import scrolledtext, messagebox, simpledialog, ttk, filedialog
 import requests, re, os, sys, threading, subprocess, base64, time, ntplib, json, ctypes, string, concurrent.futures
 import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback, queue, hashlib
 import numpy as np, gc
+import affect as _affect
 
 MODEL_REPO = "AsterNEXT/AsterAI-NEXT-Me"
 MODEL_PAGE = f"https://www.modelscope.cn/models/{MODEL_REPO}"
@@ -4552,7 +4553,13 @@ class AI_Agent:
         if not self._companion_on():
             return
         self._comp_state = _companion.CompanionState.load(self._comp_state_path)
+        self._comp_auto_busy = False
         file_log("陪伴", f"状态载入 亲近={self._comp_state.affection} 天={self._comp_state.day}")
+        try:
+            if getattr(self, "root", None) is not None:
+                self.root.after(60000, self._companion_idle_tick)
+        except Exception:
+            pass
 
     def _companion_speak_first(self):
         """陪伴模式：对方没开口时，让她先说一句（不产生用户气泡）。"""
@@ -4719,6 +4726,98 @@ class AI_Agent:
             return False
         return len(a & b) / max(1, len(a | b)) > 0.55
 
+    def _companion_affect_block(self, user_text):
+        """这轮的情绪、上文轮次、空档分寸——都来自规则，可解释。"""
+        comp = self.soul.get("companion") or {}
+        mood = _affect.read_mood(user_text)
+        lines = [f"【这轮】他这句的情绪：{mood.brief()}"]
+        turns = [t for t in (comp.get("turns") or []) if t.get("user")][-3:]
+        if turns:
+            lines.append("【上文】" + "；".join(
+                f"他「{t.get('user','')[:20]}」→你「{t.get('reply','')[:24]}」" for t in turns))
+        unanswered = int(comp.get("unanswered") or 0)
+        last_reply = float(comp.get("last_reply_at") or 0)
+        if last_reply and unanswered > 0:
+            gap = (time.time() - last_reply) / 60.0
+            hint = _affect.gap_hint(gap, unanswered)
+            if hint:
+                lines.append("【空档】" + hint)
+        if unanswered:
+            lines.append(f"【连发】你已经 {unanswered} 句没等到回；不追问、不催，接他这句就好。")
+        return "\n".join(lines)
+
+    def _companion_auto_line(self, hint):
+        """静默到点：她主动说一句（受 5 句上限约束）。"""
+        comp = self.soul.setdefault("companion", {})
+        unanswered = int(comp.get("unanswered") or 0)
+        if unanswered >= _affect.MAX_PROACTIVE:
+            file_log("陪伴", f"连发已满 {unanswered} 句，停止主动")
+            return
+        if getattr(self, "_comp_auto_busy", False):
+            return
+        self._comp_auto_busy = True
+
+        def run():
+            ans = ""
+            try:
+                backend = str(self.soul.get("active_backend") or "local")
+                if backend in ("hybrid", "cloud") and not cloud_configured(self.soul):
+                    backend = "local"
+                ans = self.chat_req(backend, f"（{hint}）", self.brain_system())
+                ans = self._companion_polish(ans)
+            except Exception as e:  # noqa: BLE001
+                file_log("陪伴", f"主动开口失败: {e}")
+            if not ans:
+                ans = self._companion_opening_template()
+            self._ui_call(lambda: self._deliver_auto(ans))
+            self._comp_auto_busy = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _deliver_auto(self, text):
+        try:
+            comp = self.soul.setdefault("companion", {})
+            if int(comp.get("unanswered") or 0) >= _affect.MAX_PROACTIVE:
+                file_log("陪伴", "连发已满，丢弃这一句")
+                return
+            comp["unanswered"] = int(comp.get("unanswered") or 0) + 1
+            comp["last_reply_at"] = time.time()
+            turns = list(comp.get("turns") or [])
+            turns.append({"t": time.time(), "user": "", "reply": text[:160], "auto": True})
+            comp["turns"] = turns[-12:]
+            if getattr(self, "_comp_state", None):
+                _companion.append_diary(self._comp_diary_path, "（他没回）", text, self._comp_state)
+        except Exception as e:  # noqa: BLE001
+            file_log("陪伴", f"主动记录失败: {e}")
+        self.log("AI", text)
+        try:
+            self._push_history("（她主动）", text)
+        except Exception as e:  # noqa: BLE001
+            file_log("陪伴", f"主动记历史失败: {e}")
+
+    def _companion_idle_tick(self):
+        """每分钟看一次：他静了很久就让她说一句，最多 5 句。"""
+        try:
+            if self._companion_on():
+                comp = self.soul.get("companion") or {}
+                # 只在这次运行里他确实说过话之后才主动开口，避免一开机连发
+                if float(comp.get("last_user_at") or 0) < _PROC_T0:
+                    return
+                last = float(comp.get("last_reply_at") or 0)
+                if last:
+                    minutes = (time.time() - last) / 60.0
+                    action, hint = _affect.idle_line(minutes, int(comp.get("unanswered") or 0))
+                    if action == "speak":
+                        self._companion_auto_line(hint)
+        except Exception as e:  # noqa: BLE001
+            file_log("陪伴", f"静默检查失败: {e}")
+        finally:
+            try:
+                if getattr(self, "root", None) is not None:
+                    self.root.after(60000, self._companion_idle_tick)
+            except Exception:
+                pass
+
     def _companion_polish(self, text):
         """把助手腔磨掉：去列表、去总结、限三句、限 90 字。"""
         t = (text or "").strip()
@@ -4738,6 +4837,18 @@ class AI_Agent:
 
     def _companion_touch(self, user_text, reply):
         """一轮结束后记一条相处记录，并做很小的关系微调。"""
+        try:
+            comp = self.soul.setdefault("companion", {})
+            turns = list(comp.get("turns") or [])
+            turns.append({"t": time.time(), "user": (user_text or "").strip()[:120],
+                          "reply": (reply or "").strip()[:160],
+                          "mood": _affect.read_mood(user_text).label})
+            comp["turns"] = turns[-12:]
+            comp["last_user_at"] = time.time()
+            comp["last_reply_at"] = time.time()
+            comp["unanswered"] = 0
+        except Exception:
+            pass
         if not getattr(self, "_comp_state", None) or not (reply or "").strip():
             return
         try:
@@ -5444,8 +5555,13 @@ class AI_Agent:
         return ""
 
     def chat_req(self, backend_name, prompt, system=None):
+        system = system or self.brain_system()
+        if self._companion_on():
+            try:
+                system = system + "\n" + self._companion_affect_block(prompt)
+            except Exception as e:  # noqa: BLE001
+                file_log("陪伴", f"情感侦察失败: {e}")
         if backend_name == "local" and embedded_ready() and self.soul.get("embedded_local", True):
-            system = system or self.brain_system()
             user_text = self._user_line(prompt) or prompt
             msgs = [{"role": "system", "content": system},
                     {"role": "user", "content": user_text}]
