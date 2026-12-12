@@ -2893,7 +2893,11 @@ class AI_Agent:
         self.comp_badge = tk.Label(top, text="", font=("Microsoft YaHei UI", 9, "bold"),
                                    bg=UI_CARD, fg=UI_CARD, padx=8, pady=1)
         self.comp_badge.pack(side=tk.LEFT, padx=(10, 0), pady=(4, 0))
-        # 沉浸陪伴时才有：一键退回普通模式
+        # 沉浸陪伴时才有：一键退回普通模式 / 开一段新对话
+        self._comp_new = tk.Button(top, text="✚ 新对话", command=self.clear_chat,
+                                   font=("Microsoft YaHei UI", 9), bg="#e8eefc", fg="#22417a",
+                                   activebackground="#d8e3fb", activeforeground="#22417a",
+                                   relief="flat", bd=0, padx=10, pady=2, cursor="hand2")
         self._comp_exit = tk.Button(top, text="退出陪伴", command=self.toggle_companion,
                                     font=("Microsoft YaHei UI", 9), bg="#f6dbe6", fg="#8c1140",
                                     activebackground="#eec7d7", activeforeground="#8c1140",
@@ -4566,33 +4570,21 @@ class AI_Agent:
             pass
 
     def _companion_speak_first(self):
-        """陪伴模式：对方没开口时，让她先说一句（不产生用户气泡）。"""
+        """陪伴模式：对方没开口时，让她先说一句（手写阶梯的第一句，不再现编）。"""
         if getattr(self, "_busy", False) or getattr(self, "_comp_speaking", False):
             return
         if not self._companion_on() or not getattr(self, "_comp_state", None):
             return
         self._comp_speaking = True
         self.log("系统", "💬 让她先开口…")
-
-        def run():
-            ans = ""
-            try:
-                backend = self._companion_backend()
-                thought = self._companion_thought()
-                file_log("陪伴", f"先说念头：{thought}")
-                prompt = (f"（你此刻的念头：{thought}。"
-                          "用一句 10–24 字的家常话说出来，带你自己的状态或动作；"
-                          "不要问句，不要解释你在想什么，不要提 AI，不要重复上一句。）")
-                ans = self.chat_req(backend, prompt, self.brain_system())
-                ans = self._policy_finalize(ans).strip()
-            except Exception as e:  # noqa: BLE001
-                file_log("陪伴", f"先开口失败: {e}")
-            if not ans:
-                ans = self._companion_opening_template()
-            self._ui_call(lambda: self._deliver_speak_first(ans))
-            self._comp_speaking = False
-
-        threading.Thread(target=run, daemon=True).start()
+        try:
+            opener = self._companion_opening_template()
+            file_log("陪伴", f"先说（阶梯首句）：{opener}")
+        except Exception as e:  # noqa: BLE001
+            file_log("陪伴", f"先说取句失败: {e}")
+            opener = "你回来了。"
+        self._deliver_speak_first(opener)
+        self._comp_speaking = False
 
     def _companion_backend(self):
         """陪伴开口用哪个后端：缺配置就退回本地，别让她「开不了口」。"""
@@ -5174,6 +5166,11 @@ class AI_Agent:
         comp = self.soul.setdefault("companion", {})
         on = not bool(comp.get("enabled"))
         comp["enabled"] = on
+        if on:
+            # 重进陪伴 = 全新的一次：阶梯归零，从第一句重新开始
+            comp["unanswered"] = 0
+            comp["spoke_first"] = False
+            comp.pop("openers_used", None)
         save_json(SOUL_JSON, self.soul)
         self._companion_init()
         if on and not comp.get("notice_seen") and not comp.get("notice_muted"):
@@ -5268,6 +5265,9 @@ class AI_Agent:
                 if w is not None:
                     _safe(w.pack_forget)
             _safe(lambda: exit_btn.pack(side=tk.RIGHT, padx=(0, 12), pady=(2, 0)))
+            new_btn = getattr(self, "_comp_new", None)
+            if new_btn is not None:
+                _safe(lambda: new_btn.pack(side=tk.RIGHT, padx=(0, 6), pady=(2, 0)))
             for name in ("comp_speak_btn", "comp_custom_btn", "comp_exp_btn", "comp_imp_btn"):
                 b = getattr(self, name, None)
                 if b is not None:
@@ -5280,6 +5280,9 @@ class AI_Agent:
             return
 
         _safe(exit_btn.pack_forget)
+        new_btn = getattr(self, "_comp_new", None)
+        if new_btn is not None:
+            _safe(new_btn.pack_forget)
         for name in ("comp_speak_btn", "comp_custom_btn", "comp_exp_btn", "comp_imp_btn"):
             b = getattr(self, name, None)
             if b is not None:
@@ -5376,6 +5379,12 @@ class AI_Agent:
             return
         self._boot_done = True
         self._boot_quiet = False
+        # 上次退出时陪伴还开着：进来就落成沉浸界面，不用再点一次
+        try:
+            if getattr(self, "root", None) is not None:
+                self.root.after(300, self._refresh_mode_btns)
+        except Exception:
+            pass
         boot = getattr(self, "boot", None)
         if boot is None:      # 冒烟用的桩对象（没有对话区）：只把状态放干净，不打印
             return
