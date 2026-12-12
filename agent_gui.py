@@ -2973,6 +2973,10 @@ class AI_Agent:
                                         font=FONT_UI_B, bg=UI_CARD, fg=UI_TEXT,
                                         activebackground="#ffe1ec", activeforeground="#b0124f",
                                         relief="flat", bd=0, padx=10, cursor="hand2")
+        self.comp_custom_btn = tk.Button(btn_wrap, text="✏️ 自定义", command=self._companion_persona_edit,
+                                         font=FONT_UI_B, bg=UI_CARD, fg=UI_TEXT,
+                                         activebackground="#eef3ff", activeforeground="#2450a0",
+                                         relief="flat", bd=0, padx=10, cursor="hand2")
         self.comp_exp_btn = tk.Button(btn_wrap, text="📤 导出", command=self._companion_export_dialog,
                                       font=FONT_UI_B, bg=UI_CARD, fg=UI_TEXT,
                                       activebackground="#eef3ff", activeforeground="#2450a0",
@@ -4579,8 +4583,11 @@ class AI_Agent:
                 # 混合/云端没配 key 时降级本地，避免「开不了口」
                 if backend in ("hybrid", "cloud") and not cloud_configured(self.soul):
                     backend = "local"
-                prompt = ("（现在你先开口。说一句很短的日常话，一两句就好；"
-                          "不要问句，不要提你是 AI，不要解释，不要重复上一句。）")
+                thought = self._companion_thought()
+                file_log("陪伴", f"先说念头：{thought}")
+                prompt = (f"（你此刻的念头：{thought}。"
+                          "用一句 10–24 字的家常话说出来，带你自己的状态或动作；"
+                          "不要问句，不要解释你在想什么，不要提 AI，不要重复上一句。）")
                 ans = self.chat_req(backend, prompt, self.brain_system())
                 ans = self._policy_finalize(ans).strip()
             except Exception as e:  # noqa: BLE001
@@ -4592,11 +4599,48 @@ class AI_Agent:
 
         threading.Thread(target=run, daemon=True).start()
 
+    _NEEDS = ("想他", "担心他", "自己刚忙完", "想说话", "安静陪着")
+
+    def _companion_thought(self):
+        """先说之前先想一句：此刻想要什么、为什么、准备怎么说。"""
+        comp = self.soul.get("companion") or {}
+        turns = [t for t in (comp.get("turns") or []) if t.get("user")][-1:]
+        mood = (turns[-1].get("mood") if turns else "平静") or "平静"
+        unanswered = int(comp.get("unanswered") or 0)
+        last_user = float(comp.get("last_user_at") or 0)
+        gap = int((time.time() - last_user) / 60.0) if last_user else 0
+        hour = time.localtime().tm_hour
+        need = "想他"
+        if mood in ("疲惫", "低落", "烦躁", "焦虑"):
+            need = "担心他"
+        elif gap >= 30:
+            need = "安静陪着"
+        elif 6 <= hour <= 10:
+            need = "自己刚忙完"
+        elif 22 <= hour or hour < 2:
+            need = "想说话"
+        reason = {
+            "想他": "他有一会儿没出声了，我不想催，只想让他知道我在。",
+            "担心他": f"他上一句听着是「{mood}」，我不问原因，先给个落脚的地方。",
+            "自己刚忙完": "我刚把手边的事放下，想跟他说一句我在干什么。",
+            "想说话": "夜里静，我想说一句自己的小事，不等他先开口。",
+            "安静陪着": f"他 {gap} 分钟没说话了，我不追，只留一句很轻的。",
+        }.get(need, "我想跟他说句话。")
+        return f"我想{need}。{reason}（连发 {unanswered} 句没回，别黏。）"
+
     _OPENERS = {
-        "初识": ("你回来啦。", "今天风大，我把窗关了条缝。", "饭在锅里，还热着。"),
-        "熟悉": ("听见你开门了。", "今天回来得比平时早。", "灯给你留着。"),
-        "亲近": ("水烧好了，先坐会儿。", "你那件外套我挂回去了。", "今天外面冷，手先捂一下。"),
-        "依赖": ("你回来了。", "我一直听着门口。", "饭热过了，别急。"),
+        "初识": ("你回来啦。", "今天风大，我把窗关了条缝。", "饭在锅里，还热着。",
+                 "我刚把桌子擦了。", "外面好像要下雨。", "水烧开了，给你晾了一杯。",
+                 "你鞋在门口，我没动。", "今天比昨天冷一点。"),
+        "熟悉": ("听见你开门了。", "今天回来得比平时早。", "灯给你留着。",
+                 "我刚收完衣服。", "锅里有汤，小火煨着。", "你昨天说的那件事，我记着。",
+                 "沙发给你留着位置。", "今天屋里挺安静的。"),
+        "亲近": ("水烧好了，先坐会儿。", "你那件外套我挂回去了。", "今天外面冷，手先捂一下。",
+                 "我把你杯子洗了。", "刚才想起你说的那句，笑了一下。", "饭在灶上，别急着吃。",
+                 "你回来我就踏实了。", "窗开了一条缝，透透气。"),
+        "依赖": ("你回来了。", "我一直听着门口。", "饭热过了，别急。",
+                 "今天有点想你。", "你不在，屋里空。", "我给你留了盏小灯。",
+                 "听见你脚步了。", "先坐下，别的等会儿。"),
     }
 
     def _companion_opening_template(self):
@@ -4608,9 +4652,14 @@ class AI_Agent:
         except Exception:
             stage = "初识"
         pool = list(self._OPENERS.get(stage) or self._OPENERS["初识"])
-        last = (self.soul.get("companion") or {}).get("last_opener") or ""
-        pool = [x for x in pool if x != last] or pool
+        used = list((self.soul.get("companion") or {}).get("openers_used") or [])[-4:]
+        pool = [x for x in pool if x not in used] or pool
         pick = pool[int(time.time()) % len(pool)]
+        try:
+            comp = self.soul.setdefault("companion", {})
+            comp["openers_used"] = (used + [pick])[-4:]
+        except Exception:
+            pass
         try:
             comp = self.soul.setdefault("companion", {})
             comp["last_opener"] = pick
@@ -4621,6 +4670,18 @@ class AI_Agent:
 
     def _deliver_speak_first(self, text):
         self.log("AI", str(text))
+        try:
+            comp = self.soul.setdefault("companion", {})
+            comp["unanswered"] = int(comp.get("unanswered") or 0) + 1
+            comp["last_reply_at"] = time.time()
+            comp["spoke_first"] = True
+            turns = list(comp.get("turns") or [])
+            turns.append({"t": time.time(), "user": "", "reply": str(text)[:160], "auto": True,
+                          "speak_first": True})
+            comp["turns"] = turns[-12:]
+            save_json(SOUL_JSON, self.soul)
+        except Exception as e:  # noqa: BLE001
+            file_log("陪伴", f"先说记录失败: {e}")
         try:
             self._push_history("（她先开口）", str(text))
         except Exception as e:  # noqa: BLE001
@@ -4679,6 +4740,41 @@ class AI_Agent:
         self._companion_init()
         self._refresh_mode_btns()
         self.log("系统", f"✅ 陪伴记录已导入（{n} 个文件），天数/亲近度/日记已接续。")
+
+    def _companion_persona_edit(self):
+        """自定义：称呼、年龄、她该是什么样（自由设定，进人格块）。"""
+        comp = self.soul.setdefault("companion", {})
+        win = tk.Toplevel(self.root)
+        win.title("自定义她")
+        win.configure(bg=UI_BG)
+        win.geometry("460x360")
+        win.transient(self.root)
+        tk.Label(win, text="她怎么叫你", bg=UI_BG, fg=UI_TEXT, font=FONT_UI).pack(anchor="w", padx=16, pady=(14, 2))
+        name_var = tk.StringVar(value=comp.get("calls_you") or "")
+        tk.Entry(win, textvariable=name_var, font=FONT_UI).pack(fill="x", padx=16)
+        tk.Label(win, text="年龄（默认 18）", bg=UI_BG, fg=UI_TEXT, font=FONT_UI).pack(anchor="w", padx=16, pady=(10, 2))
+        age_var = tk.StringVar(value=str(comp.get("age") or 18))
+        tk.Entry(win, textvariable=age_var, font=FONT_UI).pack(fill="x", padx=16)
+        tk.Label(win, text="她是什么样的人（自由写，一句话也行）", bg=UI_BG, fg=UI_TEXT,
+                 font=FONT_UI).pack(anchor="w", padx=16, pady=(10, 2))
+        body = tk.Text(win, height=6, font=FONT_UI, wrap="word", bg="#ffffff", fg=UI_TEXT,
+                       relief="flat", highlightthickness=1, highlightbackground="#e3e7ee")
+        body.pack(fill="both", expand=True, padx=16)
+        body.insert("1.0", comp.get("persona_extra") or "")
+
+        def save():
+            try:
+                comp["calls_you"] = name_var.get().strip()[:20]
+                comp["age"] = max(18, min(99, int(age_var.get().strip() or 18)))
+                comp["persona_extra"] = body.get("1.0", "end").strip()[:400]
+                save_json(SOUL_JSON, self.soul)
+                self.log("系统", "✅ 自定义已保存，下一句生效。")
+            except Exception as e:  # noqa: BLE001
+                self.log("系统", f"❌ 保存失败：{e}")
+            win.destroy()
+
+        tk.Button(win, text="保存", command=save, font=FONT_UI_B, bg="#2450a0", fg="#ffffff",
+                  relief="flat", padx=18, pady=4, cursor="hand2").pack(pady=12)
 
     def _companion_export_dialog(self):
         default = os.path.join(CURRENT_DIR, "aster-companion-%s.json" % time.strftime("%Y%m%d"))
@@ -4806,7 +4902,29 @@ class AI_Agent:
                 last = float(comp.get("last_reply_at") or 0)
                 if last:
                     minutes = (time.time() - last) / 60.0
-                    action, hint = _affect.idle_line(minutes, int(comp.get("unanswered") or 0))
+                    unanswered = int(comp.get("unanswered") or 0)
+                    if comp.get("spoke_first") and unanswered > 0:
+                        # 先说之后他没回：按他自己写的阶梯直出，不再让模型现编
+                        stage = "初识"
+                        try:
+                            if getattr(self, "_comp_state", None) is not None:
+                                stage = str(self._comp_state.stage())
+                        except Exception:
+                            stage = "初识"
+                        mood = ""
+                        try:
+                            turns = list(comp.get("turns") or [])
+                            last_user = [t.get("user") for t in turns if t.get("user")]
+                            if last_user:
+                                mood = _affect.read_mood(str(last_user[-1])).label
+                        except Exception:
+                            mood = ""
+                        action, line = _affect.ladder_line(minutes, unanswered, stage, mood)
+                        if action == "speak" and line:
+                            file_log("陪伴", f"阶梯第 {unanswered + 1} 句：{line}")
+                            self._deliver_auto(line)
+                        return
+                    action, hint = _affect.idle_line(minutes, unanswered)
                     if action == "speak":
                         self._companion_auto_line(hint)
         except Exception as e:  # noqa: BLE001
@@ -4847,6 +4965,7 @@ class AI_Agent:
             comp["last_user_at"] = time.time()
             comp["last_reply_at"] = time.time()
             comp["unanswered"] = 0
+            comp["spoke_first"] = False
         except Exception:
             pass
         if not getattr(self, "_comp_state", None) or not (reply or "").strip():
@@ -5142,7 +5261,7 @@ class AI_Agent:
                 if w is not None:
                     _safe(w.pack_forget)
             _safe(lambda: exit_btn.pack(side=tk.RIGHT, padx=(0, 12), pady=(2, 0)))
-            for name in ("comp_speak_btn", "comp_exp_btn", "comp_imp_btn"):
+            for name in ("comp_speak_btn", "comp_custom_btn", "comp_exp_btn", "comp_imp_btn"):
                 b = getattr(self, name, None)
                 if b is not None:
                     _safe(lambda bb=b: bb.pack(side=tk.RIGHT, padx=(0, 6), fill=tk.Y))
@@ -5154,7 +5273,7 @@ class AI_Agent:
             return
 
         _safe(exit_btn.pack_forget)
-        for name in ("comp_speak_btn", "comp_exp_btn", "comp_imp_btn"):
+        for name in ("comp_speak_btn", "comp_custom_btn", "comp_exp_btn", "comp_imp_btn"):
             b = getattr(self, name, None)
             if b is not None:
                 _safe(b.pack_forget)
@@ -5294,10 +5413,13 @@ class AI_Agent:
                         "已加载", "Agent 模式已锁", "预热还在后台跑")
 
     def _companion_quiet(self, sender, msg):
-        """陪伴模式下把技术日志收进日志文件，别在对话区里露机器味。"""
+        """陪伴模式下系统气泡一律不进对话区（警告/错误除外）。"""
         if not (self.soul.get("companion") or {}).get("enabled"):
             return False
-        return str(sender).startswith("系统") and any(k in str(msg) for k in self._COMPANION_QUIET)
+        if not str(sender).startswith("系统"):
+            return False
+        m = str(msg)
+        return not ("⚠" in m or "❌" in m)
 
     def mod_log(self, sender, msg):
         """MOD 线程写日志：文件直写，界面排队交给主线程。"""
