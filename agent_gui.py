@@ -2,6 +2,17 @@ import time
 _MODULE_T0 = time.time()   # 进程内最早的时间点：用来量 import 本身的耗时
 import tkinter as tk
 from tkinter import scrolledtext, messagebox, simpledialog, ttk, filedialog
+
+# 让 Tk 按物理像素工作：否则 Windows 150% 缩放会把已经很大的窗口内容再拉大一次，
+# 底部输入区会被顶到屏幕外（2026-12-12 用户报「输入框/按钮看不见」的根因）。
+try:
+    import ctypes as _ctypes
+    try:
+        _ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        _ctypes.windll.user32.SetProcessDPIAware()
+except Exception:
+    pass
 import requests, re, os, sys, threading, subprocess, base64, time, ntplib, json, ctypes, string, concurrent.futures
 import sqlite3, shutil, socket, ipaddress, inspect, importlib.util, urllib.parse, traceback, queue, hashlib
 import numpy as np, gc
@@ -2870,6 +2881,19 @@ class AI_Agent:
                 _geom = f"1040x{_h}"
         except (ValueError, TypeError):
             _geom = "1120x920"
+        # 换过显示器/缩放过：把上次的窗口尺寸收回到当前屏幕内，并居中，别把输入区挤到屏幕外
+        try:
+            _w, _rest = _geom.lower().split("x", 1)
+            _h = int(_rest.split("+")[0].split("-")[0])
+            _screen_w = int(root.winfo_screenwidth())
+            _screen_h = int(root.winfo_screenheight())
+            _w2 = max(1040, min(int(_w), _screen_w - 60))
+            _h2 = max(720, min(int(_h), _screen_h - 120))
+            _x = max(0, (_screen_w - _w2) // 2)
+            _y = max(0, (_screen_h - _h2) // 2 - 20)
+            _geom = f"{_w2}x{_h2}+{_x}+{_y}"
+        except (ValueError, TypeError):
+            pass
         root.geometry(_geom)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
         # 启动时按 soul 状态给「陪伴 / Agent」按钮上色（界面建完后再刷一次）
@@ -2996,7 +3020,7 @@ class AI_Agent:
         wrap.pack(fill=tk.BOTH, expand=True, padx=14, pady=(8, 0))
         self.chat = tk.Text(wrap, wrap=tk.WORD, state="disabled", font=FONT_CHAT, bg=UI_CARD,
                             fg=UI_TEXT, relief="flat", bd=0, padx=20, pady=16, spacing2=5,
-                            cursor="arrow", selectbackground="#cfe0ff")
+                            height=8, cursor="arrow", selectbackground="#cfe0ff")
         sb = tk.Scrollbar(wrap, command=self.chat.yview, width=10, bd=0, relief="flat",
                           troughcolor=UI_BG, bg="#c9ced8", activebackground="#aab1bd")
         self.chat.config(yscrollcommand=sb.set)
@@ -5372,6 +5396,16 @@ class AI_Agent:
             return
         self._boot_done = True
         self._boot_quiet = False
+        if os.environ.get("ASTER_DUMP_LAYOUT"):
+            try:
+                info = {"geom": self.root.winfo_geometry(), "screen": self.root.winfo_screenheight()}
+                for name in ("chat", "_input_area", "entry", "_status_bar", "_tools_row", "comp_exit_btn"):
+                    w = getattr(self, name, None)
+                    if w is not None:
+                        info[name] = [w.winfo_ismapped(), w.winfo_geometry()]
+                file_log("布局", repr(info))
+            except Exception as e:  # noqa: BLE001
+                file_log("布局", f"dump failed: {e}")
         # 上次退出时陪伴还开着：进来就落成沉浸界面，不用再点一次
         try:
             if getattr(self, "root", None) is not None:
