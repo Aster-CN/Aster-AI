@@ -2893,15 +2893,6 @@ class AI_Agent:
         self.comp_badge = tk.Label(top, text="", font=("Microsoft YaHei UI", 9, "bold"),
                                    bg=UI_CARD, fg=UI_CARD, padx=8, pady=1)
         self.comp_badge.pack(side=tk.LEFT, padx=(10, 0), pady=(4, 0))
-        # 沉浸陪伴时才有：一键退回普通模式 / 开一段新对话
-        self._comp_new = tk.Button(top, text="✚ 新对话", command=self.clear_chat,
-                                   font=("Microsoft YaHei UI", 9), bg="#e8eefc", fg="#22417a",
-                                   activebackground="#d8e3fb", activeforeground="#22417a",
-                                   relief="flat", bd=0, padx=10, pady=2, cursor="hand2")
-        self._comp_exit = tk.Button(top, text="退出陪伴", command=self.toggle_companion,
-                                    font=("Microsoft YaHei UI", 9), bg="#f6dbe6", fg="#8c1140",
-                                    activebackground="#eec7d7", activeforeground="#8c1140",
-                                    relief="flat", bd=0, padx=10, pady=2, cursor="hand2")
         self._backend_box = tk.Frame(top, bg=UI_CARD)
         self._backend_box.pack(side=tk.RIGHT)
         self._rebuild_backend_radios(self._backend_box)
@@ -2989,6 +2980,15 @@ class AI_Agent:
                                       font=FONT_UI_B, bg=UI_CARD, fg=UI_TEXT,
                                       activebackground="#eef3ff", activeforeground="#2450a0",
                                       relief="flat", bd=0, padx=10, cursor="hand2")
+        # 沉浸陪伴的入口：新对话 / 退出（放在输入区右侧，窄窗口也看得见）
+        self.comp_new_btn = tk.Button(btn_wrap, text="✚ 新对话", command=self.clear_chat,
+                                      font=FONT_UI_B, bg=UI_CARD, fg="#22417a",
+                                      activebackground="#e8eefc", activeforeground="#22417a",
+                                      relief="flat", bd=0, padx=10, cursor="hand2")
+        self.comp_exit_btn = tk.Button(btn_wrap, text="✕ 退出陪伴", command=self.toggle_companion,
+                                       font=FONT_UI_B, bg="#f6dbe6", fg="#8c1140",
+                                       activebackground="#eec7d7", activeforeground="#8c1140",
+                                       relief="flat", bd=0, padx=10, cursor="hand2")
         self._placeholder(self.entry, "说点什么…")
 
         # ---- 对话区 ----
@@ -5259,16 +5259,14 @@ class AI_Agent:
             except tk.TclError:
                 pass
 
+        names = ("comp_speak_btn", "comp_custom_btn", "comp_exp_btn", "comp_imp_btn",
+                 "comp_new_btn", "comp_exit_btn")
         if on:
             for w in (getattr(self, "_tools_row", None), getattr(self, "_sub_row", None),
                       getattr(self, "_status_bar", None), getattr(self, "_backend_box", None)):
                 if w is not None:
                     _safe(w.pack_forget)
-            _safe(lambda: exit_btn.pack(side=tk.RIGHT, padx=(0, 12), pady=(2, 0)))
-            new_btn = getattr(self, "_comp_new", None)
-            if new_btn is not None:
-                _safe(lambda: new_btn.pack(side=tk.RIGHT, padx=(0, 6), pady=(2, 0)))
-            for name in ("comp_speak_btn", "comp_custom_btn", "comp_exp_btn", "comp_imp_btn"):
+            for name in names:
                 b = getattr(self, name, None)
                 if b is not None:
                     _safe(lambda bb=b: bb.pack(side=tk.RIGHT, padx=(0, 6), fill=tk.Y))
@@ -5279,11 +5277,7 @@ class AI_Agent:
                 self._render_transcript()
             return
 
-        _safe(exit_btn.pack_forget)
-        new_btn = getattr(self, "_comp_new", None)
-        if new_btn is not None:
-            _safe(new_btn.pack_forget)
-        for name in ("comp_speak_btn", "comp_custom_btn", "comp_exp_btn", "comp_imp_btn"):
+        for name in names:
             b = getattr(self, name, None)
             if b is not None:
                 _safe(b.pack_forget)
