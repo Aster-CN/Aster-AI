@@ -4602,7 +4602,9 @@ class AI_Agent:
         self._comp_speaking = True
         self.log("系统", "💬 让她先开口…")
         try:
-            opener = self._companion_opening_template()
+            _comp = self.soul.get("companion") or {}
+            _first = not bool(_comp.get("spoke_first")) and not int(_comp.get("unanswered") or 0)
+            opener = "你回来了。" if _first else self._companion_opening_template()
             file_log("陪伴", f"先说（阶梯首句）：{opener}")
         except Exception as e:  # noqa: BLE001
             file_log("陪伴", f"先说取句失败: {e}")
