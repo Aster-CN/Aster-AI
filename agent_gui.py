@@ -5246,8 +5246,7 @@ class AI_Agent:
     def _apply_companion_ui(self):
         """沉浸陪伴：藏起工具栏/副身份/状态栏/后端切换，只留她、天数和一句输入。"""
         on = bool((self.soul.get("companion") or {}).get("enabled"))
-        exit_btn = getattr(self, "_comp_exit", None)
-        if exit_btn is None:
+        if getattr(self, "comp_exit_btn", None) is None:
             return
         mode = "companion" if on else "main"
         switched = mode != getattr(self, "_chat_mode", "main")
