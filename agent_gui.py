@@ -144,7 +144,7 @@ LOG_MAX_LINES = 4000
 LOG_KEEP_LINES = 2000
 OLLAMA_BASE = "http://127.0.0.1:11434"
 REQUEST_TIMEOUT = (5, 30)
-APP_VERSION = "1.0.9"
+APP_VERSION = "1.0.10"
 DEFAULT_DEBUG = False      # 调试面板默认关：日志照写，界面不刷
 DEFAULT_FALLBACK = False   # 云端兜底默认关：失败就让用户看见，不偷偷换后端
 
