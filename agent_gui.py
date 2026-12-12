@@ -1016,18 +1016,17 @@ def _clean_reply(text, prompt=""):
     return out
 
 
-def _post_chat(base, messages, temperature, max_tokens):
+def _post_chat(base, messages, temperature, max_tokens, top_p=0.9, repeat_penalty=1.05):
     return requests.post(f"{base}/chat/completions",
                          json={"messages": messages, "temperature": temperature,
                                "max_tokens": max_tokens, "stream": False,
                                "cache_prompt": False,
-                               # 3B 在 0.8 下会突然跑偏（「是人是鬼，你拿捏着」），收一点温、加点重复惩罚
-                               "top_p": 0.9, "repeat_penalty": 1.05,
+                               "top_p": top_p, "repeat_penalty": repeat_penalty,
                                "stop": EMBED_STOPS},
                          timeout=(10, 180))
 
 
-def embedded_chat(messages, temperature=0.35, max_tokens=None):
+def embedded_chat(messages, temperature=0.35, max_tokens=None, top_p=0.9, repeat_penalty=1.05):
     max_tokens = EMBED_MAX_TOKENS if max_tokens is None else max_tokens   # 低配档位输出更短
     messages = _shrink_messages(messages)
     base = start_embedded()
@@ -1042,7 +1041,7 @@ def embedded_chat(messages, temperature=0.35, max_tokens=None):
                 ensure_ascii=False, indent=1))
         except Exception:
             pass
-    r = _post_chat(base, messages, temperature, max_tokens)
+    r = _post_chat(base, messages, temperature, max_tokens, top_p=top_p, repeat_penalty=repeat_penalty)
     if r.status_code == 400 and "context" in (r.text or "").lower():
         # 边界算错也不让整轮失败：压到 2000 字再试一次
         file_log("内嵌", f"上下文超限，降级重试（原 {len(str(messages))} 字符）")
@@ -1102,6 +1101,13 @@ COMPANION_GUIDE = """
 - 边界：不假装是人类，不承诺做不到的事，保持真诚。
 - 沉默关怀：对方长时间未回复时不追问、不刷屏，下次自然衔接。
 """
+
+_COMPANION_TONE = (
+    "语气参考（只学口气，不要照抄）：\n"
+    "他：「今天好累」→「那就先别动。靠一会儿。」\n"
+    "他：「下雨了」→「嗯，我把窗关了。你鞋湿没？」\n"
+    "他：「我回来了」→「听见了。饭在锅里，还热。」"
+)
 
 CLEAN_PERSONA = ('你是 Aster（星 AI）。你是星带大的陪伴型智能体，不是别人造的。121 是你的框架：骨架管方向，记忆存本地，灵魂定语气，四肢做事情。说话用第一人称，短句，一两句就够，60 到 100 字。称呼对方用「你」，不用「您」。不客套，不复读，不编记忆里没有的事；不知道就说记不清。')
 
@@ -4700,7 +4706,35 @@ class AI_Agent:
             recent = _companion.recent_context(self._comp_diary_path, limit=2)
         except Exception:
             return ""
-        return block + (f"\n最近：{recent}" if recent else "")
+        out = block + (f"\n最近：{recent}" if recent else "")
+        return out + "\n" + _COMPANION_TONE
+
+    _ASSIST_TAIL = ("希望", "如果你愿意", "你可以试试", "作为", "总结", "首先", "其次", "另外")
+
+    @staticmethod
+    def _comp_similar(a, b):
+        """粗略判断两句是不是在说同一件事（字符集合重合度）。"""
+        a, b = set((a or "").strip()), set((b or "").strip())
+        if not a or not b:
+            return False
+        return len(a & b) / max(1, len(a | b)) > 0.55
+
+    def _companion_polish(self, text):
+        """把助手腔磨掉：去列表、去总结、限三句、限 90 字。"""
+        t = (text or "").strip()
+        if not t:
+            return t
+        t = re.sub(r"^[\-\*\d\.\、\s]+", "", t, flags=re.M)
+        t = t.replace("**", "").replace("\n", " ").strip()
+        parts = re.split(r"(?<=[。！？!?…])", t)
+        parts = [p.strip() for p in parts if p.strip()]
+        if len(parts) > 3:
+            parts = parts[:3]
+        t = "".join(parts).strip()
+        if len(t) > 90:
+            cut = t.rfind("。", 0, 90)
+            t = t[: cut + 1] if cut > 20 else t[:90]
+        return t.strip()
 
     def _companion_touch(self, user_text, reply):
         """一轮结束后记一条相处记录，并做很小的关系微调。"""
@@ -5416,7 +5450,27 @@ class AI_Agent:
             msgs = [{"role": "system", "content": system},
                     {"role": "user", "content": user_text}]
             file_log("chat_req", f"embedded prompt_len={len(prompt)}")
-            ans = embedded_chat(msgs)
+            if self._companion_on():
+                ans = embedded_chat(msgs, temperature=0.78, max_tokens=72,
+                                    top_p=0.92, repeat_penalty=1.12)
+                ans = self._companion_polish(ans)
+                last = ((self.soul.get("companion") or {}).get("last_reply") or "").strip()
+                if last and self._comp_similar(ans, last):
+                    # 和上一句太像：再要一次，明确换个说法
+                    msgs2 = msgs + [{"role": "assistant", "content": last},
+                                    {"role": "user", "content": "（换一句，不要和上一句一样。）"}]
+                    ans2 = embedded_chat(msgs2, temperature=0.9, max_tokens=72,
+                                         top_p=0.95, repeat_penalty=1.2)
+                    ans2 = self._companion_polish(ans2)
+                    if ans2 and not self._comp_similar(ans2, last):
+                        ans = ans2
+                try:
+                    comp = self.soul.setdefault("companion", {})
+                    comp["last_reply"] = ans
+                except Exception:
+                    pass
+            else:
+                ans = embedded_chat(msgs)
             self._companion_touch(user_text, ans)
             return ans
         b = self.soul.get("backends", {}).get(backend_name, {})
