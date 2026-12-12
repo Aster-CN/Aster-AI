@@ -4577,12 +4577,7 @@ class AI_Agent:
         def run():
             ans = ""
             try:
-                backend = str(self.soul.get("active_backend") or "local")
-                if backend not in ("local", "hybrid", "cloud"):
-                    backend = "local"
-                # 混合/云端没配 key 时降级本地，避免「开不了口」
-                if backend in ("hybrid", "cloud") and not cloud_configured(self.soul):
-                    backend = "local"
+                backend = self._companion_backend()
                 thought = self._companion_thought()
                 file_log("陪伴", f"先说念头：{thought}")
                 prompt = (f"（你此刻的念头：{thought}。"
@@ -4598,6 +4593,20 @@ class AI_Agent:
             self._comp_speaking = False
 
         threading.Thread(target=run, daemon=True).start()
+
+    def _companion_backend(self):
+        """陪伴开口用哪个后端：缺配置就退回本地，别让她「开不了口」。"""
+        name = str(self.soul.get("active_backend") or "local")
+        if name == "local":
+            return "local"
+        cfg = ((self.soul.get("backends") or {}).get(name) or {})
+        if name == "hybrid":
+            cloud = ((self.soul.get("backends") or {}).get("cloud") or {})
+            if not (cloud.get("base_url") and cloud.get("model")):
+                return "local"
+        if not (cfg.get("base_url") and cfg.get("model")):
+            return "local"
+        return name
 
     _NEEDS = ("想他", "担心他", "自己刚忙完", "想说话", "安静陪着")
 
@@ -4856,9 +4865,7 @@ class AI_Agent:
         def run():
             ans = ""
             try:
-                backend = str(self.soul.get("active_backend") or "local")
-                if backend in ("hybrid", "cloud") and not cloud_configured(self.soul):
-                    backend = "local"
+                backend = self._companion_backend()
                 ans = self.chat_req(backend, f"（{hint}）", self.brain_system())
                 ans = self._companion_polish(ans)
             except Exception as e:  # noqa: BLE001
