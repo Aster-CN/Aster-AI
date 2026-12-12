@@ -2966,10 +2966,6 @@ class AI_Agent:
                                         font=FONT_UI_B, bg=UI_CARD, fg=UI_TEXT,
                                         activebackground="#ffe1ec", activeforeground="#b0124f",
                                         relief="flat", bd=0, padx=10, cursor="hand2")
-        self.comp_dict_btn = tk.Button(btn_wrap, text="📖 词典", command=self._companion_dict_edit,
-                                       font=FONT_UI_B, bg=UI_CARD, fg=UI_TEXT,
-                                       activebackground="#eef3ff", activeforeground="#2450a0",
-                                       relief="flat", bd=0, padx=10, cursor="hand2")
         self.comp_exp_btn = tk.Button(btn_wrap, text="📤 导出", command=self._companion_export_dialog,
                                       font=FONT_UI_B, bg=UI_CARD, fg=UI_TEXT,
                                       activebackground="#eef3ff", activeforeground="#2450a0",
@@ -4562,22 +4558,53 @@ class AI_Agent:
         self.log("系统", "💬 让她先开口…")
 
         def run():
+            ans = ""
             try:
                 backend = str(self.soul.get("active_backend") or "local")
                 if backend not in ("local", "hybrid", "cloud"):
                     backend = "local"
+                # 混合/云端没配 key 时降级本地，避免「开不了口」
+                if backend in ("hybrid", "cloud") and not cloud_configured(self.soul):
+                    backend = "local"
                 prompt = ("（现在你先开口。说一句很短的日常话，一两句就好；"
                           "不要问句，不要提你是 AI，不要解释，不要重复上一句。）")
                 ans = self.chat_req(backend, prompt, self.brain_system())
-                ans = self._policy_finalize(ans).strip() or "我在呢。"
-                self._ui_call(lambda: self._deliver_speak_first(ans))
+                ans = self._policy_finalize(ans).strip()
             except Exception as e:  # noqa: BLE001
                 file_log("陪伴", f"先开口失败: {e}")
-                self._ui_call(lambda: self.log("系统", "⚠ 这会儿开不了口，等会儿再试。"))
-            finally:
-                self._comp_speaking = False
+            if not ans:
+                ans = self._companion_opening_template()
+            self._ui_call(lambda: self._deliver_speak_first(ans))
+            self._comp_speaking = False
 
         threading.Thread(target=run, daemon=True).start()
+
+    _OPENERS = {
+        "初识": ("你回来啦。", "今天风大，我把窗关了条缝。", "饭在锅里，还热着。"),
+        "熟悉": ("听见你开门了。", "今天回来得比平时早。", "灯给你留着。"),
+        "亲近": ("水烧好了，先坐会儿。", "你那件外套我挂回去了。", "今天外面冷，手先捂一下。"),
+        "依赖": ("你回来了。", "我一直听着门口。", "饭热过了，别急。"),
+    }
+
+    def _companion_opening_template(self):
+        """模型不可用时的兜底：按阶段取一句我俩商量过的开头。"""
+        st = getattr(self, "_comp_state", None)
+        stage = "初识"
+        try:
+            stage = st.stage() if st is not None else "初识"
+        except Exception:
+            stage = "初识"
+        pool = list(self._OPENERS.get(stage) or self._OPENERS["初识"])
+        last = (self.soul.get("companion") or {}).get("last_opener") or ""
+        pool = [x for x in pool if x != last] or pool
+        pick = pool[int(time.time()) % len(pool)]
+        try:
+            comp = self.soul.setdefault("companion", {})
+            comp["last_opener"] = pick
+            save_json(SOUL_JSON, self.soul)
+        except Exception:
+            pass
+        return pick
 
     def _deliver_speak_first(self, text):
         self.log("AI", str(text))
@@ -4586,8 +4613,7 @@ class AI_Agent:
         except Exception as e:  # noqa: BLE001
             file_log("陪伴", f"先开口记历史失败: {e}")
 
-    COMPANION_FILES = ("companion_state.json", "companion_diary.json",
-                       "companion_recent.json", "companion_dict.json")
+    COMPANION_FILES = ("companion_state.json", "companion_diary.json", "companion_recent.json")
 
     def _companion_export(self, arg=""):
         """导出陪伴记录（状态+日记+最近对话）为一个 JSON，换设备接续。"""
@@ -4641,65 +4667,6 @@ class AI_Agent:
         self._refresh_mode_btns()
         self.log("系统", f"✅ 陪伴记录已导入（{n} 个文件），天数/亲近度/日记已接续。")
 
-    def _companion_dict_path(self):
-        return os.path.join(CURRENT_DIR, "data", "companion_dict.json")
-
-    def _companion_dict_block(self):
-        try:
-            d = load_json(self._companion_dict_path(), {}) or {}
-        except Exception:
-            return ""
-        parts = []
-        if d.get("alias"):
-            parts.append(f"对方希望你称呼她「{d['alias']}」")
-        if d.get("habit"):
-            parts.append(f"你偶尔会说「{d['habit']}」")
-        if d.get("note"):
-            parts.append(str(d["note"]).strip())
-        return "；".join(p for p in parts if p)
-
-    def _companion_dict_edit(self):
-        """小型词典：称呼 / 口头禅 / 备注，存 data/companion_dict.json。"""
-        try:
-            cur = load_json(self._companion_dict_path(), {}) or {}
-        except Exception:
-            cur = {}
-        win = tk.Toplevel(self.root)
-        win.title("陪伴词典")
-        win.configure(bg=UI_BG)
-        win.resizable(False, False)
-        win.transient(self.root)
-        vars_ = {}
-        rows = [("alias", "称呼（她怎么叫你）", "比如：阿星"),
-                ("habit", "口头禅（偶尔带一句）", "比如：真是的"),
-                ("note", "备注（写成一句话也可）", "比如：怕冷，喜欢靠窗")]
-        for i, (key, label, hint) in enumerate(rows):
-            tk.Label(win, text=label, font=("Microsoft YaHei UI", 9), bg=UI_BG, fg=UI_MUTED).grid(
-                row=i * 2, column=0, sticky="w", padx=14, pady=(10, 2))
-            v = tk.StringVar(value=str(cur.get(key) or ""))
-            tk.Entry(win, textvariable=v, width=44, font=("Microsoft YaHei UI", 10)).grid(
-                row=i * 2 + 1, column=0, padx=14, sticky="we")
-            vars_[key] = v
-            tk.Label(win, text=hint, font=("Microsoft YaHei UI", 8), bg=UI_BG, fg="#b9b3ae").grid(
-                row=i * 2 + 2, column=0, sticky="w", padx=14)
-
-        def save():
-            data = {k: v.get().strip() for k, v in vars_.items()}
-            try:
-                os.makedirs(os.path.dirname(self._companion_dict_path()), exist_ok=True)
-                save_json(self._companion_dict_path(), data)
-                self.log("系统", "📖 词典已保存，下一轮生效。")
-            except Exception as e:  # noqa: BLE001
-                self.log("系统", f"❌ 词典保存失败：{e}")
-            win.destroy()
-
-        tk.Button(win, text="保存", command=save, bg=UI_ACCENT, fg="#ffffff", relief="flat",
-                  bd=0, padx=26, pady=6, cursor="hand2").grid(row=len(rows) * 2 + 1, column=0,
-                                                              pady=14)
-        win.update_idletasks()
-        win.geometry("+%d+%d" % (self.root.winfo_rootx() + 140, self.root.winfo_rooty() + 120))
-        win.grab_set()
-
     def _companion_export_dialog(self):
         default = os.path.join(CURRENT_DIR, "aster-companion-%s.json" % time.strftime("%Y%m%d"))
         try:
@@ -4733,11 +4700,7 @@ class AI_Agent:
             recent = _companion.recent_context(self._comp_diary_path, limit=2)
         except Exception:
             return ""
-        out = block + (f"\n最近：{recent}" if recent else "")
-        words = self._companion_dict_block()
-        if words:
-            out += f"\n约定：{words}"
-        return out
+        return block + (f"\n最近：{recent}" if recent else "")
 
     def _companion_touch(self, user_text, reply):
         """一轮结束后记一条相处记录，并做很小的关系微调。"""
@@ -5034,7 +4997,7 @@ class AI_Agent:
                 if w is not None:
                     _safe(w.pack_forget)
             _safe(lambda: exit_btn.pack(side=tk.RIGHT, padx=(0, 12), pady=(2, 0)))
-            for name in ("comp_speak_btn", "comp_dict_btn", "comp_exp_btn", "comp_imp_btn"):
+            for name in ("comp_speak_btn", "comp_exp_btn", "comp_imp_btn"):
                 b = getattr(self, name, None)
                 if b is not None:
                     _safe(lambda bb=b: bb.pack(side=tk.RIGHT, padx=(0, 6), fill=tk.Y))
@@ -5046,7 +5009,7 @@ class AI_Agent:
             return
 
         _safe(exit_btn.pack_forget)
-        for name in ("comp_speak_btn", "comp_dict_btn", "comp_exp_btn", "comp_imp_btn"):
+        for name in ("comp_speak_btn", "comp_exp_btn", "comp_imp_btn"):
             b = getattr(self, name, None)
             if b is not None:
                 _safe(b.pack_forget)
