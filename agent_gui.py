@@ -500,33 +500,17 @@ def cloud_configured(soul=None):
 
 
 def framework_direct_answer(text):
-    r"""框架概念题 → 由 121 的确定性事实直接答，不让小模型猜。
+    r"""框架概念题 → 121 的确定性事实（实现见 me2_router.framework_answer）。
 
     修复性蒸馏三次都失败后改走这条路：只接管「121/骨架/灵魂/四肢/冰河/记忆/
     MOD/本地大脑」这类短问句；身份题与日常闲聊一律不接管，仍交给模型。
     """
-    q = (text or "").strip()
-    if not q or len(q) > 40:
-        return None
-    if any(s in q for s in ("你是谁", "你叫什么", "谁创造", "你是什么", "你是模型")):
-        return None
-    low = q.lower()
-    cues = ("121", "骨架", "灵魂", "四肢", "冰河", "记忆", "本地大脑", "mod",
-            "主身份", "副身份", "五闸", "回声")
-    if not any(c in low for c in cues):
-        return None
     try:
-        import facts_121
-        hits = facts_121.retrieve(q, top_k=1)
+        from me2_router import framework_answer
     except Exception as e:  # noqa: BLE001
-        file_log("121", f"直答检索失败: {e}")
+        file_log("121", f"路由模块缺失: {e}")
         return None
-    if not hits:
-        return None
-    fact = (hits[0][1] or "").strip()
-    if not fact:
-        return None
-    return f"{fact}\n（这条记在 121 里，不是猜的。）"
+    return framework_answer(text)
 
 
 def require_brain(strict=False):
