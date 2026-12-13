@@ -192,18 +192,18 @@ class ProcessWiringTest(unittest.TestCase):
     def test_clock_answered_without_mod_or_backend(self):
         a = Proc()
         a.process("Aster，几点了")
-        self.assertEqual(a.logs[-1][0], "AI")
+        self.assertEqual(a.logs[-1][0], "Aster")
         self.assertRegex(a.logs[-1][1], r"^现在 ")
         self.assertEqual(a.mods.set_query_hint.call_count, 0)
 
     def test_bare_name_answered_without_inference(self):
         a = Proc()
         a.process("Aster")
-        self.assertEqual(a.logs[-1], ("AI", "我在，星。"))
+        self.assertEqual(a.logs[-1], ("Aster", "我在，星。"))
         self.assertEqual(getattr(a, "_do_chat_calls", 0), 0)
         a2 = Proc()
         a2.process("星，")
-        self.assertEqual(a2.logs[-1], ("AI", "我在，星。"))
+        self.assertEqual(a2.logs[-1], ("Aster", "我在，星。"))
 
 
 class GreetingGuardTest(unittest.TestCase):
@@ -292,7 +292,7 @@ class EmptyAnswerTest(unittest.TestCase):
         a = P()
         with mock.patch.object(core, "file_log", lambda *a, **k: None):
             a.process("换个方式121-MB")
-        ai = [m for tag, m in a.logs if tag.startswith("AI")]
+        ai = [m for tag, m in a.logs if tag.startswith("Aster")]
         self.assertTrue(ai, "应当有一条 AI 回复")
         self.assertTrue(ai[-1].strip(), "回复不能是空串")
 
@@ -307,7 +307,7 @@ class EmptyAnswerTest(unittest.TestCase):
         a = P()
         with mock.patch.object(core, "file_log", lambda *a, **k: None):
             a.process("换个方式121-MB")
-        ai = [m for tag, m in a.logs if tag.startswith("AI")][-1]
+        ai = [m for tag, m in a.logs if tag.startswith("Aster")][-1]
         self.assertIn("没接上话", ai)
 
     def test_cloud_answer_raises_on_empty(self):

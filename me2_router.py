@@ -21,19 +21,37 @@ import re
 _FRAMEWORK_SKIP = ("你是谁", "你叫什么", "谁创造", "你是什么", "你是模型")
 _FRAMEWORK_CUES = ("121", "骨架", "灵魂", "四肢", "冰河", "记忆", "本地大脑", "mod",
                    "主身份", "副身份", "五闸", "回声")
+# 概念词只有在「问句」里才算框架题，避免「我记忆力不好」这类闲聊被劫持。
+_QUESTION_MARKS = ("?", "？", "吗", "是什么", "什么是", "怎么", "为什么", "哪些",
+                   "几个", "谁", "哪", "多少", "介绍", "解释", "说说", "会不会", "能不能")
 _MEMORY_CUES = ("上次", "之前说", "你还记得", "我说过", "那天", "昨天说", "名字是")
 _AGENT_CUES = ("帮我查", "提醒我", "打开", "搜索", "安排", "计划一下", "写个文件")
 
 
+def _looks_like_question(q: str) -> bool:
+    return any(m in q for m in _QUESTION_MARKS)
+
+
 def framework_answer(text: str) -> str | None:
-    """框架概念题 → 121 的确定性事实；不命中返回 None。"""
+    """框架概念题 → 121 的确定性事实；不命中返回 None。
+
+    强锚点（121/骨架/灵魂/四肢/冰河/MOD/主副身份/五闸/回声）可直接命中；
+    弱锚点（记忆、本地大脑）必须是问句，避免日常闲聊被劫持。
+    """
     q = (text or "").strip()
     if not q or len(q) > 40:
         return None
     if any(s in q for s in _FRAMEWORK_SKIP):
         return None
     low = q.lower()
-    if not any(c in low for c in _FRAMEWORK_CUES):
+    strong = ("121", "骨架", "灵魂", "四肢", "冰河", "本地大脑", "mod",
+              "主身份", "副身份", "五闸", "回声")
+    weak = ("记忆",)
+    if any(c in low for c in strong):
+        pass
+    elif any(c in low for c in weak) and _looks_like_question(q):
+        pass
+    else:
         return None
     try:
         import facts_121
@@ -45,7 +63,7 @@ def framework_answer(text: str) -> str | None:
     fact = (hits[0][1] or "").strip()
     if not fact:
         return None
-    return f"{fact}\n（这条记在 121 里，不是猜的。）"
+    return f"{fact}\n（121 记的，不是猜的。）"
 
 
 def route(text: str, ctx: dict | None = None) -> dict:

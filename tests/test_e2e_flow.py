@@ -69,7 +69,7 @@ class E2E(unittest.TestCase):
     def test_plain_chat_does_not_search(self):
         self.app.process("今天好累")
         tags = [t for t, _ in self.logs]
-        self.assertTrue(any(t.startswith("AI") for t in tags), f"没有回答，日志={self.logs}")
+        self.assertTrue(any(t.startswith("Aster") for t in tags), f"没有回答，日志={self.logs}")
         joined = " ".join(m for _, m in self.logs)
         self.assertNotIn("联网", joined)
         self.assertNotIn("搜索", joined)

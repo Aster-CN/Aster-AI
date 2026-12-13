@@ -69,8 +69,8 @@ class BootQuietTest(unittest.TestCase):
         self.assertEqual(self.a.shown, [])
 
     def test_ai_replies_are_never_hidden(self):
-        self.a.log("AI", "我在。")
-        self.assertEqual(self.a.shown, [("AI", "我在。")])
+        self.a.log("Aster", "我在。")
+        self.assertEqual(self.a.shown, [("Aster", "我在。")])
 
     def test_warning_shows_immediately_and_again_at_finish(self):
         self.a.log("系统", "⚠️ 云端未配置 Base URL / Key。")

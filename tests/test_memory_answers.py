@@ -271,14 +271,14 @@ class ProcessShortcutTest(unittest.TestCase):
     def test_memory_question_answered_without_backend(self):
         a = Proc()
         a.process("我上次说了什么")
-        self.assertEqual(a.logs[-1][0], "AI")
+        self.assertEqual(a.logs[-1][0], "Aster")
         self.assertIn("今天有点累", a.logs[-1][1])
         self.assertEqual(a.chat_calls, [])
 
     def test_self_question_answered_from_memory(self):
         a = Proc(mem="Aster 的混合模式：本地 Aster:3B 先起稿，云端只负责把措辞精修。")
         a.process("什么是混合模式")
-        self.assertEqual(a.logs[-1], ("AI", "混合模式：本地 Aster:3B 先起稿，云端只负责把措辞精修。"))
+        self.assertEqual(a.logs[-1], ("Aster", "混合模式：本地 Aster:3B 先起稿，云端只负责把措辞精修。"))
         self.assertEqual(a.chat_calls, [])
 
     def test_normal_question_still_goes_to_backend(self):

@@ -4710,7 +4710,7 @@ class AI_Agent:
         return pick
 
     def _deliver_speak_first(self, text):
-        self.log("AI", str(text))
+        self.log("Aster", str(text))
         try:
             comp = self.soul.setdefault("companion", {})
             comp["unanswered"] = int(comp.get("unanswered") or 0) + 1
@@ -4924,7 +4924,7 @@ class AI_Agent:
                 _companion.append_diary(self._comp_diary_path, "（他没回）", text, self._comp_state)
         except Exception as e:  # noqa: BLE001
             file_log("陪伴", f"主动记录失败: {e}")
-        self.log("AI", text)
+        self.log("Aster", text)
         try:
             self._push_history("（她主动）", text)
         except Exception as e:  # noqa: BLE001
@@ -6379,31 +6379,31 @@ class AI_Agent:
                 if fact:
                     self.memory["knowledge_db"].append(fact)
                     save_json(MEMORY_JSON, self.memory)
-                    self.log("AI", "记下了。")
+                    self.log("Aster", "记下了。")
                     file_log("记忆", f"手动记住(JSON): {fact}")
                 self.finish_process(); return
 
             if self._guard_identity(text):
-                self.log("AI (Aster)", "我仍是 Aster，不过可以陪你玩这个设定。你想让我扮演什么？")
+                self.log("Aster", "我仍是 Aster，不过可以陪你玩这个设定。你想让我扮演什么？")
                 self.finish_process(); return
 
             # 几点/几号这类问题由代码直接答，别让 3B 猜、也别花一次云端
             quick = self._quick_answer(text)
             if quick:
-                self.log("AI", quick)
+                self.log("Aster", quick)
                 self._push_history(text, quick)
                 self.finish_process(); return
 
             # 只喊了声名字（「Aster」「星」）：应一声就好，别为两个字跑一次推理
             if not re.sub(r"(?i)aster|星|[\s，,。.！!？?；;：:]", "", text or ""):
-                self.log("AI", "我在，星。")
+                self.log("Aster", "我在，星。")
                 self._push_history(text, "我在，星。")
                 self.finish_process(); return
 
             # 记性类问题不交给模型编：直接引用真实的上一句 / 最近说过的话
             recall = self._memory_answer(text)
             if recall:
-                self.log("AI", recall)
+                self.log("Aster", recall)
                 self._push_history(text, recall)
                 self.finish_process(); return
 
@@ -6411,14 +6411,14 @@ class AI_Agent:
             emo = self._emotion_reply(text)
             if emo:
                 self._last_mood = (emo, time.time())
-                self.log("AI", emo)
+                self.log("Aster", emo)
                 self._push_history(text, emo)
                 self.finish_process(); return
 
             # L1（陪伴）：刚才说了难受，这一句要是「嗯」「好点了吗」这种短回应，接一句关心
             ack = self._mood_ack(text)
             if ack:
-                self.log("AI", ack)
+                self.log("Aster", ack)
                 self._push_history(text, ack)
                 self.finish_process(); return
 
@@ -6432,7 +6432,7 @@ class AI_Agent:
             if early:
                 mid, reply = early
                 reply = self._policy_finalize(self._polish_mod_reply(mid, text, reply))
-                self.log(f"AI (mod:{mid})", reply)
+                self.log("Aster", reply)
                 self._push_history(text, reply)
                 self.finish_process(); return
 
@@ -6442,7 +6442,7 @@ class AI_Agent:
             if mem and self._SELF_Q.search(text):
                 said = self._self_answer(mem, text)
                 if said:
-                    self.log("AI", said)
+                    self.log("Aster", said)
                     self._push_history(text, said)
                     self.finish_process(); return
             rd = self._recent_pairs(1 if COMPACT_SYSTEM else 2)
@@ -6509,7 +6509,7 @@ class AI_Agent:
             if used == "none":
                 self.log("系统", ans)
             else:
-                self.log(f"AI ({used})", ans)
+                self.log("Aster", ans)
                 self._push_history(text, ans)
                 self._run_mod_after(text, ans, used)
                 self._save_training_pair(text, ans, used)
@@ -6704,7 +6704,7 @@ class AI_Agent:
         if used == "none":
             self.log("系统", ans)
         else:
-            self.log(f"AI ({used})", ans)
+            self.log("Aster", ans)
             self._push_history(f"{question}（联网）", ans)
         self.finish_process(); gc.collect()
 
