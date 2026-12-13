@@ -499,6 +499,36 @@ def cloud_configured(soul=None):
                 and (c.get("api_key") or "").strip())
 
 
+def framework_direct_answer(text):
+    r"""框架概念题 → 由 121 的确定性事实直接答，不让小模型猜。
+
+    修复性蒸馏三次都失败后改走这条路：只接管「121/骨架/灵魂/四肢/冰河/记忆/
+    MOD/本地大脑」这类短问句；身份题与日常闲聊一律不接管，仍交给模型。
+    """
+    q = (text or "").strip()
+    if not q or len(q) > 40:
+        return None
+    if any(s in q for s in ("你是谁", "你叫什么", "谁创造", "你是什么", "你是模型")):
+        return None
+    low = q.lower()
+    cues = ("121", "骨架", "灵魂", "四肢", "冰河", "记忆", "本地大脑", "mod",
+            "主身份", "副身份", "五闸", "回声")
+    if not any(c in low for c in cues):
+        return None
+    try:
+        import facts_121
+        hits = facts_121.retrieve(q, top_k=1)
+    except Exception as e:  # noqa: BLE001
+        file_log("121", f"直答检索失败: {e}")
+        return None
+    if not hits:
+        return None
+    fact = (hits[0][1] or "").strip()
+    if not fact:
+        return None
+    return f"{fact}\n（这条记在 121 里，不是猜的。）"
+
+
 def require_brain(strict=False):
     r"""121-BM 的强约束：本地大脑优先，但**绝不因为缺脑就把应用变成死代码**。
 
@@ -5197,6 +5227,27 @@ class AI_Agent:
             comp["unanswered"] = 0
             comp["spoke_first"] = False
             comp.pop("openers_used", None)
+            # 配合协议 P0：陪伴默认本地声音；原来选的云端/混合退出时恢复
+            prev = str(self.soul.get("active_backend") or "cloud")
+            if prev != "local" and self.soul.get("local_ready"):
+                comp["prev_backend"] = prev
+                self.soul["active_backend"] = "local"
+                try:
+                    self.backend_var.set("local")
+                    self._rebuild_backend_radios(self._backend_box)
+                except Exception:
+                    pass
+                file_log("陪伴", f"默认本地后端（原 {prev}，退出时恢复）")
+        else:
+            prev = comp.pop("prev_backend", None)
+            if prev and prev != self.soul.get("active_backend"):
+                self.soul["active_backend"] = prev
+                try:
+                    self.backend_var.set(prev)
+                    self._rebuild_backend_radios(self._backend_box)
+                except Exception:
+                    pass
+                file_log("陪伴", f"退出陪伴，后端恢复为 {prev}")
         save_json(SOUL_JSON, self.soul)
         self._companion_init()
         if on and not comp.get("notice_seen") and not comp.get("notice_muted"):
@@ -5780,12 +5831,19 @@ class AI_Agent:
         blocked, _decision = self._crisis_check(prompt)
         if blocked:
             return blocked, "guard"
+        direct = framework_direct_answer(self._user_line(prompt) or prompt)
+        if direct:
+            if self._companion_on():
+                file_log("陪伴", "回复来源 121-直答")
+            return direct, "121"
         active = self.soul.get("active_backend", "cloud")
         if not self.soul.get("local_ready") and not cloud_configured(self.soul):
             return ("我还没装上本地大脑，也还没连上云端，所以这会儿答不了。\n"
                     "可以 /导入大脑：<引擎目录 或 .gguf 路径>，或去设置里填云端 API。"), "none"
         if active == "hybrid":
             ans, used = self._hybrid_chat(prompt, system)
+            if self._companion_on():
+                file_log("陪伴", f"回复来源 {used}")
             return self._policy_finalize(ans), used
         if active == "local" and not self.soul.get("local_ready", False):
             active = "cloud"
@@ -5806,6 +5864,8 @@ class AI_Agent:
                     ans = self._policy_finalize(self._local_guard(prompt, system, ans, question))
                 else:
                     ans = self._policy_finalize(self.chat_req(name, prompt, system))
+                if self._companion_on():
+                    file_log("陪伴", f"回复来源 {name}")
                 return ans, name
             except Exception as e:
                 last_err = e
