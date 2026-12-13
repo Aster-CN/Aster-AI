@@ -3358,7 +3358,7 @@ class AI_Agent:
     def _lang_api(self, action, **kwargs):
         """调用语言 mod；mod 没装/没启用时返回 None，主体按默认（中文）处理，不复制它的逻辑。"""
         try:
-            res = self.mods.api(self.LANG_MOD, action, **kwargs)
+            res = self.mods.call_action(self.LANG_MOD, action, **kwargs)
         except Exception as e:
             file_log("语言", f"lang mod 不可用（{e}），按默认处理")
             return None
@@ -5211,9 +5211,11 @@ class AI_Agent:
             comp["unanswered"] = 0
             comp["spoke_first"] = False
             comp.pop("openers_used", None)
-            # 配合协议 P0：陪伴默认本地声音；原来选的云端/混合退出时恢复
+            # 陪伴默认沿用当前后端（云端/混合也能陪伴）；只有 soul 里显式配了
+            # companion.backend_mode == "local" 才强制本地（原来选的退出时恢复）。
             prev = str(self.soul.get("active_backend") or "cloud")
-            if prev != "local" and self.soul.get("local_ready"):
+            force_local = str(comp.get("backend_mode") or "inherit") == "local"
+            if force_local and prev != "local" and self.soul.get("local_ready"):
                 comp["prev_backend"] = prev
                 self.soul["active_backend"] = "local"
                 try:
@@ -5221,7 +5223,9 @@ class AI_Agent:
                     self._rebuild_backend_radios(self._backend_box)
                 except Exception:
                     pass
-                file_log("陪伴", f"默认本地后端（原 {prev}，退出时恢复）")
+                file_log("陪伴", f"按配置切本地（原 {prev}，退出时恢复）")
+            else:
+                file_log("陪伴", f"沿用后端 {prev}（陪伴可用云端）")
         else:
             prev = comp.pop("prev_backend", None)
             if prev and prev != self.soul.get("active_backend"):

@@ -83,7 +83,7 @@ class BodyUsesModTest(unittest.TestCase):
             self.broken = broken
             self.calls = []
 
-        def api(self, mid, action, timeout=5, **kw):
+        def call_action(self, mid, action, timeout=5, **kw):
             self.calls.append((mid, action))
             if self.broken:
                 raise RuntimeError("mod 不可用")
