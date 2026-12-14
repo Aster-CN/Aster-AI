@@ -17,3 +17,5 @@
 | 2026-11-18 20:47 | `240c7ae7` | `D:\AsterAI` | 0.1 MB |
 | 2026-11-18 20:47 | `4883b8de` | `D:\AsterAI` | 0.1 MB |
 | 2026-11-18 11:45 | `d78e80ed` | `C:\Users\22685\Documents\deepseek-harness\default\workspace` | 0.3 MB |
+
+- 历史册-2026-12-14.md：项目史（缘起、时间线、核心结论、失败清单、资产、现状）
