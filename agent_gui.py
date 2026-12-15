@@ -513,6 +513,44 @@ def framework_direct_answer(text):
     return framework_answer(text)
 
 
+def me2_system_plan(text, *, companion=False, state=None, memory="", hour=None,
+                    memory_fn=None, think_call=None, use_net=True, net_path=None):
+    r"""Me2 本地神经网络编排（开关 ASTER_ME2_SYSTEM=1）：把一句话变成「怎么答」的计划。
+
+    实现见 me2_system.prepare：守卫 → 感知（micro_nets 小网络 + 规则）→ 路由 →
+    状态 → 记忆 → 思考 → 表达 system。纯函数，不读写文件、不调模型（think_call 由调用方注入）；
+    任何异常返回 None，调用方退回原有路径。
+    """
+    try:
+        import me2_system
+    except Exception as e:  # noqa: BLE001
+        file_log("Me2", f"编排模块缺失: {e}")
+        return None
+    try:
+        return me2_system.prepare((text or "").strip(), {
+            "companion": bool(companion),
+            "state": state,
+            "memory": memory or "",
+            "hour": hour,
+            "memory_fn": memory_fn,
+            "think_call": think_call,
+            "use_net": bool(use_net),
+            "net_path": net_path,
+        })
+    except Exception as e:  # noqa: BLE001
+        file_log("Me2", f"编排失败: {e}")
+        return None
+
+
+def me2_system_describe(plan):
+    """把 Me2 计划压成一行可读日志（调试/证据用）；失败返回空串。"""
+    try:
+        from me2_system import describe
+        return describe(plan)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def require_brain(strict=False):
     r"""121-BM 的强约束：本地大脑优先，但**绝不因为缺脑就把应用变成死代码**。
 
@@ -5815,6 +5853,40 @@ class AI_Agent:
         self._companion_touch(prompt, ans)
         return ans
 
+    # ---- Me2 本地智慧神经网络系统（开关 ASTER_ME2_SYSTEM=1，默认关）----
+
+    def _me2_plan(self, text):
+        """给一句话出「怎么答」的计划：状态来自陪伴模块，记忆检索走现有 retrieve_all。"""
+        st = getattr(self, "_comp_state", None)
+        state = None
+        if st is not None:
+            try:
+                state = {"day": int(getattr(st, "day", 1) or 1),
+                         "affinity": int(getattr(st, "affection", 0) or 0),
+                         "last_date": time.strftime("%Y-%m-%d"),
+                         "last_hint": "", "mood": ""}
+            except Exception:  # noqa: BLE001
+                state = None
+        memory_fn = getattr(self, "retrieve_all", None)
+        if not callable(memory_fn):
+            memory_fn = None
+        companion = False
+        try:
+            companion = bool(self._companion_on())
+        except Exception:  # noqa: BLE001
+            companion = False
+        think_call = self._me2_think_call if _env_flag("ASTER_ME2_THINK_MODEL") else None
+        return me2_system_plan(
+            text, companion=companion, state=state, memory_fn=memory_fn,
+            think_call=think_call)
+
+    def _me2_think_call(self, user, system, max_tokens=96):
+        """思考节点的一次私有推理：用本地后端想，不写历史、不进界面。"""
+        try:
+            return (self.chat_req("local", user, system) or "").strip()
+        except Exception:  # noqa: BLE001
+            return ""
+
     def _do_chat(self, prompt, system=None):
         blocked, _decision = self._crisis_check(prompt)
         if blocked:
@@ -5824,6 +5896,22 @@ class AI_Agent:
             if self._companion_on():
                 file_log("陪伴", "回复来源 121-直答")
             return direct, "121"
+        # Me2 本地神经网络编排（开关 ASTER_ME2_SYSTEM=1）：感知/路由/安全兜底/表达 system 由编排层统一给
+        me2 = None
+        _me2_user = self._user_line(prompt) or prompt or ""
+        if _env_flag("ASTER_ME2_SYSTEM") and not _needs_online(_me2_user):
+            try:
+                me2 = self._me2_plan(_me2_user)
+            except Exception as e:  # noqa: BLE001
+                me2 = None
+                file_log("Me2", f"编排异常: {e}")
+        if me2 and me2.get("direct"):
+            used = f"me2·{me2.get('route') or 'direct'}"
+            if self._companion_on():
+                file_log("陪伴", f"回复来源 {used}（{me2_system_describe(me2)}）")
+            else:
+                file_log("Me2", f"直答 {used}（{me2_system_describe(me2)}）")
+            return me2["direct"], used
         active = self.soul.get("active_backend", "cloud")
         if not self.soul.get("local_ready") and not cloud_configured(self.soul):
             return ("我还没装上本地大脑，也还没连上云端，所以这会儿答不了。\n"
@@ -5845,7 +5933,11 @@ class AI_Agent:
             try:
                 if name == "local":
                     # 纯本地也摘历史：小模型看到上一轮就会顺着复读，答案再被记进历史
-                    _sys_local = self._with_facts121(question, system)
+                    if me2 and me2.get("system"):
+                        # Me2 表达层：紧凑 system（阶段语气/腹稿/记忆）替代默认 persona 拼接
+                        _sys_local = me2["system"]
+                    else:
+                        _sys_local = self._with_facts121(question, system)
                     ans = self.chat_req(name, self._local_prompt(prompt),
                                         self._local_system(_sys_local))
                     # `_local_guard` 里已经带 `_with_source`，别在外面再补一次
