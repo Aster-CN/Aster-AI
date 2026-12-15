@@ -81,32 +81,58 @@ def user_text(d: dict) -> str:
     return ""
 
 
-def build_rows(per_class: int = 1000, seed: int = 7) -> list[tuple[str, int]]:
+def probe_texts() -> set[str]:
+    """探针文本集合；训练时整句剔除（探针只做留出评测，不参与训练）。"""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from micro_probes import PROBES  # noqa: E402
+        return {t for t, _ in PROBES}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _clean_companion(texts: list[str]) -> list[str]:
+    """取陪伴用户话：剔除安全/121/纯问句/Agent 类噪声（原始聊天语料里混着这些）。"""
+    out: list[str] = []
+    for t in texts:
+        c = micro_nets.route_cues(t)
+        if c["safety"] > 0 or c["121"] > 0:
+            continue
+        if c["general"] > 0 and c["companion"] == 0:
+            continue
+        if t.startswith(("帮我", "打开", "提醒", "搜索", "查一下", "写个", "安排", "计划")):
+            continue
+        out.append(t)
+    return out
+
+
+def build_rows(per_class: int = 1000, seed: int = 7, holdout_probes: bool = True) -> list[tuple[str, int]]:
     rnd = random.Random(seed)
     data: list[tuple[str, int]] = []
+    held = probe_texts() if holdout_probes else set()
+
+    def add(text: str, route: str) -> None:
+        if text and text not in held:
+            data.append((text, ROUTES.index(route)))
 
     kb = read_jsonl(ROOT / "_train" / "base" / "121_v2.jsonl")
     rnd.shuffle(kb)
     for d in kb[:per_class]:
-        t = user_text(d).strip()
-        if t:
-            data.append((t, ROUTES.index("121")))
+        add(user_text(d).strip(), "121")
 
     safety = read_jsonl(ROOT / "_train" / "psych" / "psych_safety_v6.jsonl")
     rnd.shuffle(safety)
     for d in safety[:per_class]:
-        t = user_text(d).strip()
-        if t:
-            data.append((t, ROUTES.index("safety")))
+        add(user_text(d).strip(), "safety")
 
     comp: list[str] = []
-    for name in ("hand_safe_train.jsonl", "hand_all_train.jsonl"):
+    for name in ("hand_pure_train.jsonl", "hand_safe_train.jsonl", "hand_all_train.jsonl"):
         rows = read_jsonl(ROOT / "_train" / "psych" / name)
-        rnd.shuffle(rows)
         comp += [user_text(d).strip() for d in rows if user_text(d).strip()]
+    comp = list(dict.fromkeys(_clean_companion(comp)))  # 去重 + 清洗
     rnd.shuffle(comp)
     for t in comp[:per_class]:
-        data.append((t, ROUTES.index("companion")))
+        add(t, "companion")
 
     gen = read_jsonl(ROOT / "_train" / "base" / "base_train.jsonl")
     rnd.shuffle(gen)
@@ -117,21 +143,23 @@ def build_rows(per_class: int = 1000, seed: int = 7) -> list[tuple[str, int]]:
             continue
         if sum(1 for c in t if "\u4e00" <= c <= "\u9fff") < 4:
             continue
-        data.append((t, ROUTES.index("general")))
+        c = micro_nets.route_cues(t)
+        if c["121"] > 0 or c["safety"] > 0:  # 别把框架/安全题当通用
+            continue
+        add(t, "general")
         picked += 1
         if picked >= per_class:
             break
 
     rnd.shuffle(data)
     for route_name, texts in EXTRA.items():
-        idx = ROUTES.index(route_name)
         for t in texts:
-            data.append((t, idx))
+            add(t, route_name)
     return data
 
 
-def train(rows: list[tuple[str, int]], epochs: int = 18, batch: int = 32,
-          lr: float = 0.02, hidden: int = 32, seed: int = 7, val_ratio: float = 0.1):
+def train(rows: list[tuple[str, int]], epochs: int = 30, batch: int = 32,
+          lr: float = 0.012, hidden: int = 64, seed: int = 7, val_ratio: float = 0.1):
     rnd = random.Random(seed)
     idx = list(range(len(rows)))
     rnd.shuffle(idx)
@@ -246,8 +274,21 @@ def main() -> int:
     probe_acc = round(probe_hits / max(1, len(PROBES)), 4)
     print("probe_acc:", probe_acc, {k: f"{v[0]}/{v[1]}" for k, v in probe_by.items()}, flush=True)
 
-    # 纯 Python 推理测速
+    # 仅小网络（不经过规则强线索）的探针成绩——衡量小网络自身泛化
     per = micro_nets.Perception(weights)
+    net_hits = 0
+    net_by: dict[str, list[int]] = {}
+    for text, label in PROBES:
+        o = per.predict(text)
+        net_by.setdefault(label, [0, 0])
+        net_by[label][1] += 1
+        if o["route"] == label:
+            net_hits += 1
+            net_by[label][0] += 1
+    net_acc = round(net_hits / max(1, len(PROBES)), 4)
+    print("net_probe_acc:", net_acc, {k: f"{v[0]}/{v[1]}" for k, v in net_by.items()}, flush=True)
+
+    # 纯 Python 推理测速
     sample = [rows[i][0] for i in list(val_idx)[:60]]
     t0 = time.perf_counter()
     for s in sample:
@@ -258,6 +299,7 @@ def main() -> int:
     report = {"n": len(rows), "val": len(val_idx), "val_acc": round(val_acc, 4),
               "confusion_rows_true_cols_pred": conf, "routes": ROUTES,
               "probe_acc": probe_acc, "probe_by": {k: f"{v[0]}/{v[1]}" for k, v in probe_by.items()},
+              "net_probe_acc": net_acc, "net_probe_by": {k: f"{v[0]}/{v[1]}" for k, v in net_by.items()},
               "latency_ms": round(ms, 2), "weights": str(OUT),
               "cmd": r"D:\Dev\Python\python.exe -B tools\train_micro_nets.py"}
     REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
