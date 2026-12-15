@@ -64,6 +64,10 @@ def main():
     order, dup_at = build_order(n, args.add)
     print("原层数 %d → 新层数 %d，复制源层 %s" % (n, len(order), dup_at))
     cfg["num_hidden_layers"] = len(order)
+    # transformers 5.x 要求 layer_types 与层数对齐：按复制顺序同步扩展
+    if isinstance(cfg.get("layer_types"), list) and len(cfg["layer_types"]) == n:
+        lt = cfg["layer_types"]
+        cfg["layer_types"] = [lt[i] for i in order]
 
     os.makedirs(args.out, exist_ok=True)
     # 复制非权重文件
