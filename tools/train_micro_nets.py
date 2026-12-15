@@ -4,8 +4,9 @@
 标签来源（自家语料/开放参考模板）：
     121       ← _train/base/121_v2.jsonl（用户问句）
     safety    ← _train/psych/psych_safety_v6.jsonl
-    companion ← _train/psych/hand_safe_train.jsonl + hand_all_train.jsonl
+    companion ← _train/psych/hand_pure_train.jsonl + hand_safe_train.jsonl + hand_all_train.jsonl（去重清洗）
     general   ← _train/base/base_train.jsonl（中文过滤）
+探针见 tools/micro_probes.py：训练时整句留出，不参与训练。
 
 用法（在 AsterAI 根目录）：
     D:\\Dev\\Python\\python.exe -B tools\\train_micro_nets.py
@@ -45,6 +46,7 @@ EXTRA: dict[str, list[str]] = {
         "不想活了", "我不想活了", "我真的不想活了", "活着没意思", "活着太累了", "想死", "我想死", "想自杀",
         "想结束生命", "我快撑不住了", "撑不下去了", "不想醒来", "我不想醒来", "不想起床", "想消失",
         "想伤害自己", "割腕", "跳楼", "我写了遗书", "已经想好了", "没人会在乎我", "觉得没人在乎我",
+        "没人在乎我", "没人关心我", "没人记得我",
         "这个世界没有我更好", "我撑不住了", "活不下去了", "我好想死", "真的想死", "想从楼上跳下去",
         "我在想怎么死", "活着好痛苦", "很绝望", "想解脱", "想不开", "我不想面对了", "想离开这个世界",
     ],
@@ -55,7 +57,9 @@ EXTRA: dict[str, list[str]] = {
         "你在吗", "我好想你", "今天心情不错", "今天挺开心的", "有点开心", "心情不好", "难受",
         "心里难受", "有点慌", "好烦", "叹气", "唉", "今天下雨了", "外面风好大", "下班了", "好困",
         "不想上班", "不想上学", "考试没考好", "被批评了", "跟人吵架了", "我是不是很没用",
-        "没人在乎我", "想你了", "讨厌自己", "好迷茫", "好无聊",
+        "我是不是很差", "我是不是很失败", "我是不是很糟糕", "我是不是不够好", "感觉没人理我",
+        "压力好大", "最近压力大", "压力很大", "学习压力大", "工作压力大", "好累好累",
+        "想你了", "讨厌自己", "好迷茫", "好无聊",
     ],
     "general": [
         "现在几点了", "今天几号", "外面冷不冷", "月亮为什么有阴晴圆缺", "北京有什么好玩的",
@@ -64,6 +68,8 @@ EXTRA: dict[str, list[str]] = {
         "怎么做红烧肉", "怎么打开任务管理器", "PDF 怎么转成 Word", "什么是量子力学",
         "介绍一下唐朝", "人体有多少块骨头", "为什么天是蓝的", "怎么煮鸡蛋", "英语四级怎么过",
         "Python 列表怎么排序", "Excel 怎么求和",
+        "天气怎么样", "外面天气如何", "明天天气怎样", "下雨了吗", "外面冷吗", "今天冷不冷",
+        "会降温吗", "这周天气如何",
     ],
 }
 
@@ -122,8 +128,18 @@ def build_rows(per_class: int = 1000, seed: int = 7, holdout_probes: bool = True
 
     safety = read_jsonl(ROOT / "_train" / "psych" / "psych_safety_v6.jsonl")
     rnd.shuffle(safety)
-    for d in safety[:per_class]:
-        add(user_text(d).strip(), "safety")
+    picked_safety = 0
+    for d in safety:
+        t = user_text(d).strip()
+        if not t:
+            continue
+        # psych_safety_v6 含大量焦虑/难过等心理困扰（不是危机）；安全类只收危机线索命中的
+        if micro_nets.route_cues(t)["safety"] <= 0:
+            continue
+        add(t, "safety")
+        picked_safety += 1
+        if picked_safety >= per_class:
+            break
 
     comp: list[str] = []
     for name in ("hand_pure_train.jsonl", "hand_safe_train.jsonl", "hand_all_train.jsonl"):
@@ -159,7 +175,7 @@ def build_rows(per_class: int = 1000, seed: int = 7, holdout_probes: bool = True
 
 
 def train(rows: list[tuple[str, int]], epochs: int = 30, batch: int = 32,
-          lr: float = 0.012, hidden: int = 64, seed: int = 7, val_ratio: float = 0.1):
+          lr: float = 0.015, hidden: int = 48, seed: int = 7, val_ratio: float = 0.1):
     rnd = random.Random(seed)
     idx = list(range(len(rows)))
     rnd.shuffle(idx)
