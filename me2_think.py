@@ -46,9 +46,21 @@ _LEAK_WORDS = ("腹稿", "思考层", "我认为我应该", "作为AI", "思考�
 # 不值得思考的：寒暄、确认、极短语气词、确定性直答
 _SKIP = ("嗯", "哦", "好", "行", "在", "晚安", "早安", "拜拜", "再见", "谢谢", "哈哈")
 
+# 感知层合并（2026-12-15）：用 micro_nets 的小网络+规则判这句像哪条路。
+# 思考只服务陪伴；事实题（general）、121 框架题、危机题先由路由/框架/守卫截走，不空想。
+_NO_THINK_ROUTES = ("general", "121", "safety")
+
+
+def _perceive_route(text: str) -> str:
+    try:
+        import micro_nets
+        return str(micro_nets.perceive(text).get("route") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
 
 def should_think(text: str, ctx: dict | None = None) -> bool:
-    """默认「想」；只有寒暄/确定性直答/极短句跳过，控制延迟。"""
+    """想不想：寒暄/确定性直答/极短句跳过；感知层合并后，事实题与框架题也跳过。"""
     ctx = ctx or {}
     if ctx.get("direct_answer") or ctx.get("crisis"):
         return False
@@ -58,6 +70,9 @@ def should_think(text: str, ctx: dict | None = None) -> bool:
     if len(q) <= 2:
         return False
     if q in _SKIP:
+        return False
+    route = str(ctx.get("route") or "") or _perceive_route(q)
+    if route in _NO_THINK_ROUTES:
         return False
     return True
 

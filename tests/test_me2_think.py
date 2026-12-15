@@ -20,6 +20,17 @@ class ShouldThinkTest(unittest.TestCase):
         self.assertFalse(should_think("我不想活了", {"crisis": True}))
         self.assertFalse(should_think("121 是什么？", {"direct_answer": True}))
 
+    def test_perception_gate_skips_factual_and_framework(self):
+        # 感知层合并：事实题 / 121 框架题不空想；陪伴题仍想
+        for q in ("太阳为什么是圆的", "怎么煮鸡蛋", "121 的骨架是什么"):
+            self.assertFalse(should_think(q), q)
+        self.assertTrue(should_think("有点难过"))
+        self.assertTrue(should_think("今天好累，不想说话"))
+
+    def test_ctx_route_overrides_perception(self):
+        self.assertFalse(should_think("今天好累。", {"route": "general"}))
+        self.assertTrue(should_think("太阳为什么是圆的", {"route": "companion"}))
+
 
 class ThinkTest(unittest.TestCase):
     def test_skip_returns_rule(self):
