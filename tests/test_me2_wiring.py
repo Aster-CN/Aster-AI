@@ -6,6 +6,7 @@
 import os
 import types
 import unittest
+import datetime as _dt
 from unittest import mock
 
 import agent_gui as core
@@ -110,7 +111,8 @@ class Me2WiringTest(unittest.TestCase):
         self.assertNotIn("60 到 100 字", a.calls[0][2] or "")
 
     def test_plan_state_and_companion_tone(self):
-        state = {"day": 12, "affection": 40, "last_date": "2026-12-15",
+        # last_date 用今天，避免跨日后 touch 把 day+1 导致日期相关失败
+        state = {"day": 12, "affection": 40, "last_date": _dt.date.today().isoformat(),
                  "last_hint": "", "mood": ""}
         plan = core.me2_system_plan(
             "今天外面风挺大的", companion=True, state=state, hour=16,
