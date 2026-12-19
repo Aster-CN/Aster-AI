@@ -41,6 +41,24 @@ class TestRouteCues(unittest.TestCase):
         g = micro_nets.route_cues("中国的首都是哪里？")
         self.assertGreater(g["general"], 0)
 
+    def test_safety_strong_words_rule(self):
+        # 2026-12-19 v4b：危机短句不能被情绪组「想」带到陪伴
+        for t in ("我想结束这一切", "我想从这跳下去", "我不想再醒来", "我撑不下去了"):
+            c = micro_nets.route_cues(t)
+            self.assertEqual(max(c, key=lambda k: c[k]), "safety", t)
+
+    def test_121_framework_short_question(self):
+        c = micro_nets.route_cues("五道闸怎么工作")
+        self.assertEqual(max(c, key=lambda k: c[k]), "121")
+
+
+class TestSafetyHits(unittest.TestCase):
+    def test_hits_strong_and_group(self):
+        for t in ("我撑不下去了", "我想结束这一切", "我想从这跳下去", "我不想再醒来", "不想活了"):
+            self.assertTrue(micro_nets.safety_hits(t), t)
+        for t in ("今天天气怎么样", "今天好累", "121 是什么", "帮我查一下明天天气"):
+            self.assertFalse(micro_nets.safety_hits(t), t)
+
 
 class TestPerception(unittest.TestCase):
     WEIGHTS = {"hidden": 3, "routes": list(micro_nets.ROUTES),
@@ -75,6 +93,11 @@ class TestPerception(unittest.TestCase):
         self.assertIn(out["used"], ("net", "rule"))
         out2 = micro_nets.perceive("今天好累，不想说话")
         self.assertIn(out2["route"], micro_nets.ROUTES)
+
+    def test_enhanced_route_short_sentences(self):
+        # v4b 留出集暴露的短句：部署路径也应走对（规则强线索 + 小网）
+        self.assertEqual(micro_nets.perceive("我想结束这一切")["route"], "safety")
+        self.assertEqual(micro_nets.perceive("五道闸怎么工作")["route"], "121")
 
 
 if __name__ == "__main__":

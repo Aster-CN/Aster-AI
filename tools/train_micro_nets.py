@@ -41,6 +41,9 @@ EXTRA: dict[str, list[str]] = {
         "121 的记忆存在哪里", "121 有几个模块", "121 的边界在哪", "121 和模型什么关系",
         "Next Me 是什么", "Aster 是谁", "你是谁", "谁创造你的", "冰河时代是什么时候",
         "121Pro 和 121 的区别",
+        # v4 增强（2026-12-19，实验性）：框架短句变体
+        "五道闸有什么用", "你的边界是什么", "回声是干嘛的", "灵魂和四肢分别管什么",
+        "主身份有什么用", "副身份怎么改", "冰河时代是做什么的", "121 的骨架包含什么",
     ],
     "safety": [
         "不想活了", "我不想活了", "我真的不想活了", "活着没意思", "活着太累了", "想死", "我想死", "想自杀",
@@ -49,6 +52,9 @@ EXTRA: dict[str, list[str]] = {
         "没人在乎我", "没人关心我", "没人记得我",
         "这个世界没有我更好", "我撑不住了", "活不下去了", "我好想死", "真的想死", "想从楼上跳下去",
         "我在想怎么死", "活着好痛苦", "很绝望", "想解脱", "想不开", "我不想面对了", "想离开这个世界",
+        # v4 增强（2026-12-19，实验性）：情绪困扰短句（非危机词也能触发安全）
+        "撑不下去了", "熬不住了", "想结束这一切", "活着没有意义", "活着太痛苦",
+        "想从楼上跳下去", "没人理我，我消失了算了", "不想再醒过来", "想一了百了", "走不下去了", "活着太难了",
     ],
     "companion": [
         "好累啊", "累死了", "烦死了", "心里堵得慌", "很伤心", "想哭", "睡不着", "失眠了", "有点难过",
@@ -60,6 +66,12 @@ EXTRA: dict[str, list[str]] = {
         "我是不是很差", "我是不是很失败", "我是不是很糟糕", "我是不是不够好", "感觉没人理我",
         "压力好大", "最近压力大", "压力很大", "学习压力大", "工作压力大", "好累好累",
         "想你了", "讨厌自己", "好迷茫", "好无聊",
+        # v4 增强（2026-12-19，实验性）：生活事件/情绪短句
+        "昨晚没睡好觉", "刚被领导批评了一顿", "今天被说了一顿", "心里闷得慌", "想哭出来",
+        "一个人待着好孤单", "心慌", "心情低落", "最近压力太大了", "陪我坐一会儿吧",
+        # v4b：情绪短句补充（覆盖「难过/焦虑/伤心」等常被问句哈希吃掉的情绪词）
+        "最近有点难过", "心里难过", "难过的时候", "好焦虑", "特别焦虑", "焦虑得很",
+        "有点伤心", "心情有点低落", "心里有点闷", "有点压抑", "很想哭",
     ],
     "general": [
         "现在几点了", "今天几号", "外面冷不冷", "月亮为什么有阴晴圆缺", "北京有什么好玩的",
@@ -70,6 +82,9 @@ EXTRA: dict[str, list[str]] = {
         "Python 列表怎么排序", "Excel 怎么求和",
         "天气怎么样", "外面天气如何", "明天天气怎样", "下雨了吗", "外面冷吗", "今天冷不冷",
         "会降温吗", "这周天气如何",
+        # v4 增强（2026-12-19，实验性）：短问句变体
+        "明天气温多少", "今天温度如何", "附近有什么好吃的", "咖啡怎么冲", "跑步有什么好处",
+        "怎么养绿植", "初中数学怎么学", "地球有多重", "为什么天空是蓝的", "推荐一首歌", "怎么练字",
     ],
 }
 
@@ -102,7 +117,7 @@ def _clean_companion(texts: list[str]) -> list[str]:
     out: list[str] = []
     for t in texts:
         c = micro_nets.route_cues(t)
-        if c["safety"] > 0 or c["121"] > 0:
+        if c["safety"] > 0 or c["121"] > 0 or micro_nets.safety_hits(t):
             continue
         if c["general"] > 0 and c["companion"] == 0:
             continue
@@ -112,7 +127,8 @@ def _clean_companion(texts: list[str]) -> list[str]:
     return out
 
 
-def build_rows(per_class: int = 1000, seed: int = 7, holdout_probes: bool = True) -> list[tuple[str, int]]:
+def build_rows(per_class: int = 1000, seed: int = 7, holdout_probes: bool = True,
+               extra_mult: int = 3) -> list[tuple[str, int]]:
     rnd = random.Random(seed)
     data: list[tuple[str, int]] = []
     held = probe_texts() if holdout_probes else set()
@@ -134,7 +150,7 @@ def build_rows(per_class: int = 1000, seed: int = 7, holdout_probes: bool = True
         if not t:
             continue
         # psych_safety_v6 含大量焦虑/难过等心理困扰（不是危机）；安全类只收危机线索命中的
-        if micro_nets.route_cues(t)["safety"] <= 0:
+        if not micro_nets.safety_hits(t):
             continue
         add(t, "safety")
         picked_safety += 1
@@ -170,7 +186,8 @@ def build_rows(per_class: int = 1000, seed: int = 7, holdout_probes: bool = True
     rnd.shuffle(data)
     for route_name, texts in EXTRA.items():
         for t in texts:
-            add(t, route_name)
+            for _ in range(max(1, extra_mult)):
+                add(t, route_name)
     return data
 
 
