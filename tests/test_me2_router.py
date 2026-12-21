@@ -36,6 +36,11 @@ class Me2RouterTest(unittest.TestCase):
         self.assertEqual(out["route"], "framework")
         self.assertIn("先信资料", out["payload"]["fact"])
 
+    def test_idle_question_goes_direct(self):
+        out = me2_router.route("你不训练的时候在做什么？")
+        self.assertEqual(out["route"], "framework")
+        self.assertIn("等", out["payload"]["fact"])
+
     def test_memory_route_without_hits(self):
         out = me2_router.route("你还记得我上次说的吗")
         self.assertEqual(out["route"], "memory")

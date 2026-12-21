@@ -56,7 +56,8 @@ def framework_answer(text: str) -> str | None:
     if any(s in q for s in _FRAMEWORK_SKIP) and topic not in _FACT_DIRECT_TOPICS:
         return None
     strong = ("121", "骨架", "灵魂", "四肢", "冰河", "本地大脑", "mod",
-              "主身份", "副身份", "五闸", "回声", "模型", "血统", "接地", "先信")
+              "主身份", "副身份", "五闸", "回声", "模型", "血统", "接地", "先信",
+              "不训练", "等待", "空闲")
     weak = ("记忆",)
     if any(c in low for c in strong):
         pass

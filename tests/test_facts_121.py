@@ -58,6 +58,11 @@ class Facts121Tests(unittest.TestCase):
         self.assertIn("Qwen", blob)
         self.assertIn("套壳", blob)
 
+    def test_idle_waits(self):
+        blob = format_block(retrieve("你不训练的时候在做什么？"))
+        self.assertIn("等", blob)
+        self.assertIn("休眠", blob)
+
 
 if __name__ == "__main__":
     unittest.main()
