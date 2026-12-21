@@ -21,6 +21,11 @@ class TestPrepare(unittest.TestCase):
         self.assertIn("骨架", p["direct"])
         self.assertTrue(any(t.startswith("直答") for t in p["trace"]))
 
+    def test_identity_creator_in_system(self):
+        p = me2_system.prepare("谁创造你的？")
+        self.assertIn("Aster-ded", p["system"])
+        self.assertIn("创造者", p["system"])
+
     def test_general_without_companion(self):
         p = me2_system.prepare("太阳为什么是圆的")
         self.assertEqual(p["route"], "general")

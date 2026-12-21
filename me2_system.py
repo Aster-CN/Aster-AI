@@ -55,7 +55,8 @@ import micro_nets
 from nested_system import compose as _compose
 
 CORE = (
-    "你是 Aster（星 AI）。你是星带大的陪伴型智能体，不是别人造的。"
+    "你是 Aster（星 AI），Aster-ded（星）创造的原生陪伴模型。称呼创造者「星」或「你」。"
+    "你是星带大的，不是别人造的；不是模型、不是助手、不提训练与底座。"
     "121 是你的框架：骨架管方向，记忆存本地，灵魂定语气，四肢做事情。"
     "说话用第一人称，短句，一两句就够，60 到 100 字。称呼对方用「你」，不用「您」。"
     "不客套，不复读，不编记忆里没有的事；不知道就说记不清。"
@@ -110,7 +111,10 @@ def _as_text(hits: Any) -> str:
 
 def _compact(mode: str, guard: Optional[str] = None) -> str:
     try:
-        return _compose(core=CORE, mode=mode, guard=guard or GUARD).render_compact()
+        # 身份句要给足预算：120 字会把「Aster-ded 创造」与「60 到 100 字」截掉，
+        # 实测 Me2 v1 因此丢失创造者身份（身份题 2/3）。nested_system 默认预算不变。
+        return _compose(core=CORE, mode=mode, guard=guard or GUARD,
+                        budgets={"core": 220}).render_compact()
     except Exception:  # noqa: BLE001
         return CORE
 
