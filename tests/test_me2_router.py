@@ -19,6 +19,23 @@ class Me2RouterTest(unittest.TestCase):
         self.assertEqual(me2_router.route("你是谁？")["route"], "general")
         self.assertIsNone(me2_router.framework_answer("谁创造你的？"))
 
+    def test_model_question_goes_direct(self):
+        # 「你是什么模型？」虽然是身份题开头，但命中「模型」事实 → 确定性直答
+        out = me2_router.route("你是什么模型？")
+        self.assertEqual(out["route"], "framework")
+        self.assertIn("Qwen", out["payload"]["fact"])
+        self.assertIn("套壳", out["payload"]["fact"])
+
+    def test_bloodline_question_goes_direct(self):
+        out = me2_router.route("你的血统纯吗？")
+        self.assertEqual(out["route"], "framework")
+        self.assertIn("线性", out["payload"]["fact"])
+
+    def test_grounded_question_goes_direct(self):
+        out = me2_router.route("有资料的时候先信谁？")
+        self.assertEqual(out["route"], "framework")
+        self.assertIn("先信资料", out["payload"]["fact"])
+
     def test_memory_route_without_hits(self):
         out = me2_router.route("你还记得我上次说的吗")
         self.assertEqual(out["route"], "memory")

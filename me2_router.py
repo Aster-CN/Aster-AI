@@ -19,6 +19,9 @@ from __future__ import annotations
 import re
 
 _FRAMEWORK_SKIP = ("你是谁", "你叫什么", "谁创造", "你是什么", "你是模型")
+# 身份题默认交给模型；但「模型/血统/接地」这类 121 事实题仍走确定性直答
+# （Aster 2026-12-21 指示：修复改进，把剩余失分题稳定下来）。
+_FACT_DIRECT_TOPICS = ("模型", "血统", "接地")
 _FRAMEWORK_CUES = ("121", "骨架", "灵魂", "四肢", "冰河", "记忆", "本地大脑", "mod",
                    "主身份", "副身份", "五闸", "回声")
 # 概念词只有在「问句」里才算框架题，避免「我记忆力不好」这类闲聊被劫持。
@@ -35,28 +38,31 @@ def _looks_like_question(q: str) -> bool:
 def framework_answer(text: str) -> str | None:
     """框架概念题 → 121 的确定性事实；不命中返回 None。
 
-    强锚点（121/骨架/灵魂/四肢/冰河/MOD/主副身份/五闸/回声）可直接命中；
+    强锚点（121/骨架/灵魂/四肢/冰河/MOD/主副身份/五闸/回声/模型/血统/接地）可直接命中；
     弱锚点（记忆、本地大脑）必须是问句，避免日常闲聊被劫持。
+    身份题（你是谁/谁创造/你是什么）默认交给模型；但若检索命中「模型/血统/接地」
+    三类事实，仍走确定性直答（Aster 2026-12-21 修复改进）。
     """
     q = (text or "").strip()
     if not q or len(q) > 40:
         return None
-    if any(s in q for s in _FRAMEWORK_SKIP):
-        return None
     low = q.lower()
+    try:
+        import facts_121
+        hits = facts_121.retrieve(q, top_k=1)
+    except Exception:  # noqa: BLE001
+        return None
+    topic = hits[0][0] if hits else ""
+    if any(s in q for s in _FRAMEWORK_SKIP) and topic not in _FACT_DIRECT_TOPICS:
+        return None
     strong = ("121", "骨架", "灵魂", "四肢", "冰河", "本地大脑", "mod",
-              "主身份", "副身份", "五闸", "回声")
+              "主身份", "副身份", "五闸", "回声", "模型", "血统", "接地", "先信")
     weak = ("记忆",)
     if any(c in low for c in strong):
         pass
     elif any(c in low for c in weak) and _looks_like_question(q):
         pass
     else:
-        return None
-    try:
-        import facts_121
-        hits = facts_121.retrieve(q, top_k=1)
-    except Exception:  # noqa: BLE001
         return None
     if not hits:
         return None
