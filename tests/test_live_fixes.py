@@ -167,7 +167,7 @@ class Proc(core.AI_Agent):
     def _collect_mod_context(self, text):
         return ([], [])
 
-    def _do_chat(self, prompt, system=None):
+    def _do_chat(self, prompt, system=None, memory=""):
         return ("我在。", "local")
 
     def _push_history(self, *a, **k):
@@ -283,7 +283,7 @@ class EmptyAnswerTest(unittest.TestCase):
 
     def test_empty_backend_answer_is_replaced(self):
         class P(Proc):
-            def _do_chat(self, prompt, system=None):
+            def _do_chat(self, prompt, system=None, memory=""):
                 return ("", "hybrid·资料直答")
 
             def _local_guard(self, prompt, system, ans, question=""):
@@ -298,7 +298,7 @@ class EmptyAnswerTest(unittest.TestCase):
 
     def test_empty_local_fallback_uses_honest_line(self):
         class P(Proc):
-            def _do_chat(self, prompt, system=None):
+            def _do_chat(self, prompt, system=None, memory=""):
                 return ("", "hybrid·成稿")
 
             def _local_guard(self, prompt, system, ans, question=""):

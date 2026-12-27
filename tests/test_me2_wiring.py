@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Me2 本地神经网络系统接线（agent_gui，开关 ASTER_ME2_SYSTEM=1）测试。
+"""Me2 本地神经网络系统接线（agent_gui，v1.1.9 起默认启用；ASTER_ME2_SYSTEM=0 回退）测试。
 
 不建窗口、不碰真实引擎、不写文件：用 Fake 子类替换 chat_req / 重试 / 收尾。
 """
@@ -73,7 +73,7 @@ class Me2WiringTest(unittest.TestCase):
         core.file_log = self._flog
 
     def test_off_keeps_old_persona(self):
-        with _env():
+        with _env(ASTER_ME2_SYSTEM="0"):
             a = Fake(["风是大，窗户关紧点就好。"])
             ans, used = a._do_chat(_prompt("今天风很大"), "你是 Aster。")
         self.assertEqual(used, "local")
@@ -82,6 +82,34 @@ class Me2WiringTest(unittest.TestCase):
         sysmsg = a.calls[0][2] or ""
         self.assertIn("【本地约束】", sysmsg)
         self.assertNotIn("60 到 100 字", sysmsg)
+
+    def test_default_on_uses_me2_system(self):
+        # v1.1.9 默认启用 Me2 链：不设环境变量也走 Me2 system
+        with _env():
+            a = Fake(["风是大，窗户关紧点就好。"])
+            ans, used = a._do_chat(_prompt("今天风很大"), "你是 Aster。")
+        self.assertEqual(used, "local")
+        self.assertEqual(ans, "风是大，窗户关紧点就好。")
+        self.assertEqual(len(a.calls), 1)
+        self.assertIn("60 到 100 字", a.calls[0][2] or "")
+
+    def test_me2_plan_loads_memory_and_diary(self):
+        if core._companion is None:
+            self.skipTest("companion_module 未导入")
+        st = types.SimpleNamespace(day=6, affection=12)
+        soul = dict(LOCAL_SOUL, companion={"enabled": True})
+        a = Fake(soul=soul, comp_state=st, memory="星说过：喜欢喝美式，不加糖。")
+        a._comp_diary_path = "companion_diary.json"
+        old = core._companion.recent_context
+        core._companion.recent_context = lambda path, limit=2: "12-26 你说「外面风大」我应「窗关紧点」"
+        try:
+            plan = a._me2_plan("今天风挺大的")
+        finally:
+            core._companion.recent_context = old
+        self.assertIsNotNone(plan)
+        self.assertIn("喜欢喝美式", plan["system"])
+        self.assertIn("最近日记：", plan["system"])
+        self.assertIn("窗关紧点", plan["system"])
 
     def test_on_uses_me2_system(self):
         with _env(ASTER_ME2_SYSTEM="1"):

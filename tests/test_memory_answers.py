@@ -250,7 +250,7 @@ class Proc(core.AI_Agent):
     def _collect_mod_context(self, text):
         return ([], [])
 
-    def _do_chat(self, prompt, system=None):
+    def _do_chat(self, prompt, system=None, memory=""):
         self.chat_calls.append(prompt)
         return ("我在。", "local")
 
