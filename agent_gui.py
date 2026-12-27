@@ -5516,7 +5516,7 @@ class AI_Agent:
 
     def log(self, sender, msg):
         file_log(sender, msg)
-        if str(sender).startswith("AI"):
+        if str(sender).startswith(("AI", "Aster")):
             # 调试驱动靠这个取「本轮真实回复」：对话区会被截断，切文本会错位
             self._last_ai = msg
         if self._boot_swallow(sender, msg):

@@ -175,9 +175,9 @@ def instrument(app, events):
     mgr.try_early_reply = try_early_reply
 
     orig_chat = app._do_chat
-    def do_chat(prompt, system=None):
+    def do_chat(prompt, system=None, memory=""):
         t0 = time.perf_counter()
-        ans, used = orig_chat(prompt, system)
+        ans, used = orig_chat(prompt, system, memory=memory)
         events.append({"kind": "model", "backend": used, "ms": int((time.perf_counter() - t0) * 1000),
                        "prompt_chars": len(prompt), "answer_chars": len(ans)})
         app._last_prompt = prompt
@@ -189,7 +189,7 @@ def instrument(app, events):
 
 
 def stub_model(app, events):
-    def fake(prompt, system=None):
+    def fake(prompt, system=None, memory=""):
         app._last_prompt = prompt
         app._last_system = system or ""
         has_block = "外部资料:" in prompt
@@ -221,7 +221,7 @@ def last_reply(app, start=0):
     """只从本轮新追加的对话区文本里取 AI/MOD 回复。"""
     text = chat_text(app)[start:]
     marker = None
-    for tag in ("\nAI", "\nMOD/"):
+    for tag in ("\nAI", "\nMOD/", "\nAster"):
         idx = text.rfind(tag)
         if idx >= 0 and (marker is None or idx > marker):
             marker = idx
@@ -240,9 +240,9 @@ def run_case(root, app, text, model="stub", trace=False):
     else:
         app._do_chat = app._orig_do_chat
         instrument_chat = app._do_chat
-        def wrapped(prompt, system=None):
+        def wrapped(prompt, system=None, memory=""):
             t0 = time.perf_counter()
-            ans, used = instrument_chat(prompt, system)
+            ans, used = instrument_chat(prompt, system, memory=memory)
             events.append({"kind": "model", "backend": used,
                            "ms": int((time.perf_counter() - t0) * 1000),
                            "prompt_chars": len(prompt), "answer_chars": len(ans)})
