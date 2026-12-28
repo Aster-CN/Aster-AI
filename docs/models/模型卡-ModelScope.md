@@ -29,7 +29,7 @@
 | 可跑本体 | `Aster-models-NEXT-Me2-Q4-v0.1.0.gguf`（2.25 GB，Q4_K_M，Me2 v1）；上一代 `Aster-models-NEXT-Me-Q4-v0.1.0.gguf`（2.16 GB，3.47B） |
 | 训练底座 | `base/aster-41l/`（火种，HF 6.94 GB）、`base/mix7030/`（稳定升级底座，HF 6.94 GB） |
 | 上下文 | 4k–8k 可用（8k 时显存约 3.1 GB） |
-| 推理引擎 | llama.cpp（本仓库附 `engine-cuda13.zip`，CUDA 13，解压即用） |
+| 推理引擎 | llama.cpp（本仓库附 `engine/engine-windows-x64.zip`，CUDA 13 + CPU 兜底，解压即用） |
 | 许可 | Apache-2.0 |
 
 ## 一·补：Aster Me 架构是什么
@@ -49,7 +49,7 @@
 ### 方式 A：便携包（推荐，不用装 Python）
 
 1. 下载 `Aster-models-NEXT-Me-Q4-v0.1.0-windows-x64.zip`（约 30 MB）并解压；
-2. 下载 `engine/engine-windows-x64.zip`（约 581 MB）解压到程序的 `engine/` 目录；
+2. 下载 `engine/engine-windows-x64.zip`（约 533 MB）解压到程序的 `engine/` 目录；
 3. 下载 `Aster-models-NEXT-Me-Q4-v0.1.0.gguf` 放到 `models/` 目录；
 4. 双击 exe。首次启动自检 13 项；有 NVIDIA 显卡自动走 GPU，没有自动回落 CPU（约 7 tok/s）。
 
@@ -84,7 +84,7 @@ llama-server -m Aster-models-NEXT-Me-Q4-v0.1.0.gguf -c 4096 -ngl 99 --port 8080
 | `Aster-models-NEXT-Me-Q4-v0.1.0.gguf` | 2.16 GB | 上一代可跑本体（3.47B，beta 0.3） |
 | `base/aster-41l/` | 6.94 GB | **原生火种**：41 层 HF 权重（2 分片），一切训练的起点 |
 | `base/mix7030/` | 6.94 GB | **稳定升级底座**：comp1 70% + 火种 30%（4 分片），默认训练底座 |
-| `engine/engine-windows-x64.zip` | 581 MB | 配套 llama.cpp 引擎（CUDA 13 + CPU 兜底） |
+| `engine/engine-windows-x64.zip` | 533 MB | 配套 llama.cpp 引擎（CUDA 13 + CPU 兜底） |
 | `AsterAI-v1.1.9.zip` | 27.5 MB | 便携包（v1.1.9 未来之日，不含模型/引擎） |
 | `AsterAI-v1.1.9-src.zip` | 1.4 MB | 框架源码与文档快照 |
 | `AsterAI-v1.1.9-full.7z` | 2.28 GB | 全量包（程序 + Me2 v1 模型；引擎单独下） |
